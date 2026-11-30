@@ -35,23 +35,73 @@ annotate:
   display_scale: 1.0
   default_mode: corners
 
+# Line pixel mask with HSV in OpenCV units where S and V run from 0 to 255
+mask:
+  s_max: 150
+  v_min: 170
+  tophat_kernel: 9
+  tophat_shape: rect
+  tophat_thresh: 25
+  tophat_otsu: false
+  open_kernel: 0
+  min_component_px: 20
+  use_farin_test: false
+  farin_tau: 4
+  farin_delta: 15
+  roi_top_frac: null
+
+# Line extraction and refinement
+lines:
+  canny_low: 50
+  canny_high: 150
+  hough_rho: 1
+  hough_theta_deg: 0.5
+  hough_threshold: 40
+  min_line_length: 40
+  max_line_gap: 10
+  merge_dtheta_deg: 2.0
+  merge_drho_px: 8
+  refine_band_px: 3
+  refine_iters: 10
+  extent_margin_px: 10
+  min_support: 40
+  horiz_max_deg: 25
+  vp_max_angle_deg: 3.0
+  max_per_family: 12
+
+# Candidate keypoints
+kp:
+  border_margin_px: 20
+  min_mask_support: 3
+  support_radius_px: 10
+  harris_max_corners: 300
+  harris_quality: 0.01
+  harris_min_distance: 5
+  harris_block: 5
+  harris_k: 0.04
+  harris_snap_px: 3.0
+  subpix_refine: false
+  subpix_win: 3
+
 # Synthetic scenes with colors in BGR
 synth:
   supersample: 3
   line_subsamples: 16
   fps: 30
-  cam_height_m: [6.0, 15.0]
-  cam_behind_m: [3.0, 15.0]
+  cam_height_m: [7.0, 18.0]
+  cam_behind_m: [15.0, 32.0]
   cam_lateral_m: [-1.5, 1.5]
-  pitch_deg: [15.0, 35.0]
+  pitch_deg: [10.0, 20.0]
   roll_deg: [-1.0, 1.0]
-  target_y_m: [8.0, 15.0]
-  near_width_frac: [0.5, 0.9]
+  target_y_m: [9.0, 14.0]
+  near_width_frac: [0.55, 0.85]
   margin_px: 15
   color_jitter: 12
   brightness_gain: [0.8, 1.15]
-  line_level: [200, 250]
-  blur_sigma: [0.4, 1.2]
+  line_level: [230, 255]
+  blur_sigma: [0.3, 0.8]
+  sharpen_amount: [2.0, 4.0]
+  sharpen_sigma: [0.8, 1.5]
   noise_sigma: [2.0, 6.0]
   jpeg_quality: [75, 95]
   n_people: [2, 5]

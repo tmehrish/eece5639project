@@ -145,6 +145,8 @@ def sample_look(rng: np.random.Generator, cfg: dict[str, Any]) -> dict[str, Any]
         "stripes": float(surf.get("stripes", 0.0)),
         "shadow": shadow,
         "blur_sigma": float(rng.uniform(*s["blur_sigma"])),
+        "sharpen_amount": float(rng.uniform(*s["sharpen_amount"])),
+        "sharpen_sigma": float(rng.uniform(*s["sharpen_sigma"])),
         "noise_sigma": float(rng.uniform(*s["noise_sigma"])),
         "jpeg_quality": int(rng.integers(s["jpeg_quality"][0], s["jpeg_quality"][1] + 1)),
         "scoreboard": bool(rng.uniform() < s["scoreboard_prob"]),
@@ -319,9 +321,10 @@ def compose_frame(base: np.ndarray, cam: Camera, look: dict[str, Any], people: l
     return img
 
 
-# Applies blur and optionally sensor noise and JPEG compression and returns a uint8 frame
+# Applies blur and broadcast sharpening and optionally sensor noise and JPEG compression and returns a uint8 frame
 def finish(img: np.ndarray, look: dict[str, Any], rng: np.random.Generator, degrade: bool = True) -> np.ndarray:
     f = cv2.GaussianBlur(img.astype(np.float32), (0, 0), look["blur_sigma"])
+    f = f + look["sharpen_amount"] * (f - cv2.GaussianBlur(f, (0, 0), look["sharpen_sigma"]))
     if not degrade:
         return np.clip(np.round(f), 0, 255).astype(np.uint8)
     f += rng.normal(0, look["noise_sigma"], f.shape).astype(np.float32)

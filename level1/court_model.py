@@ -83,6 +83,16 @@ _LINES: tuple[CourtLine, ...] = (
     CourtLine("net", "baseline", (X_LD, NET_Y), (X_RD, NET_Y), (0.0, 0.0), "other", on_plane=False),
 )
 
+KEYPOINT_LINES = {
+    1: ("far_baseline", "left_doubles"), 2: ("far_baseline", "right_doubles"),
+    3: ("near_baseline", "left_doubles"), 4: ("near_baseline", "right_doubles"),
+    5: ("far_baseline", "left_singles"), 6: ("near_baseline", "left_singles"),
+    7: ("far_baseline", "right_singles"), 8: ("near_baseline", "right_singles"),
+    9: ("far_service", "left_singles"), 10: ("far_service", "right_singles"),
+    11: ("near_service", "left_singles"), 12: ("near_service", "right_singles"),
+    13: ("far_service", "center_service"), 14: ("near_service", "center_service"),
+}
+
 MATCH_BASELINE_FAMILY = ("far_baseline", "far_service", "near_service", "near_baseline")
 MATCH_SIDELINE_FAMILY = ("left_doubles", "left_singles", "center_service", "right_singles", "right_doubles")
 BOUNDARY_NAMES = ("far_baseline", "near_baseline", "left_singles", "right_singles")
@@ -151,6 +161,13 @@ class CourtModel:
         else:
             a, b = np.zeros(2), w * np.asarray(l.inward)
         return np.array([p[0] + a, p[1] + a, p[1] + b, p[0] + b])
+
+    # Returns the 14 keypoints at the intersections of line centerlines which is where they look painted
+    def centerline_keypoints(self) -> np.ndarray:
+        out = np.empty((14, 2))
+        for k, (bl, sl) in KEYPOINT_LINES.items():
+            out[k - 1] = [self.centerline(sl)[0, 0], self.centerline(bl)[0, 1]]
+        return out
 
     # Returns outer edges of the singles sidelines and baselines with line coefficients and inside normals
     def boundary_lines(self) -> dict[str, dict[str, Any]]:
