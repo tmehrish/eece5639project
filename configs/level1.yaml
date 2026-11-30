@@ -1,0 +1,35 @@
+# Level 1 court detection and homography settings
+
+paths:
+  # Local dataset locations which the code never downloads
+  tracknet_root: "/Users/tanaymehrish/Downloads/Dataset 2"
+  tcd_root: "/Users/tanaymehrish/Downloads/data"
+  annotations_dir: "annotations/corners"
+  outputs_dir: "outputs/level1"
+
+debug: true
+
+seeds:
+  ransac: 0
+  monte_carlo: 0
+  synth: 0
+
+image_size: [1280, 720]
+
+# Court model line widths in meters
+line_width:
+  baseline: 0.05
+  other: 0.05
+
+# Background frame extraction
+bg:
+  num_frames: 45
+  min_frames: 15
+  cut_threshold: 20.0
+
+# Manual annotation tool
+annotate:
+  zoom: 4
+  zoom_half_size: 40
+  display_scale: 1.0
+  default_mode: corners

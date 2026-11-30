@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+outputs/
+.DS_Store
+SRS_Level1_Court_Detection_Homography.md
