@@ -6,6 +6,7 @@ paths:
   tcd_root: "/Users/tanaymehrish/Downloads/data"
   annotations_dir: "annotations/corners"
   outputs_dir: "outputs/level1"
+  synth_dir: "outputs/synth"
 
 debug: true
 
@@ -33,3 +34,35 @@ annotate:
   zoom_half_size: 40
   display_scale: 1.0
   default_mode: corners
+
+# Synthetic scenes with colors in BGR
+synth:
+  supersample: 3
+  line_subsamples: 16
+  fps: 30
+  cam_height_m: [6.0, 15.0]
+  cam_behind_m: [3.0, 15.0]
+  cam_lateral_m: [-1.5, 1.5]
+  pitch_deg: [15.0, 35.0]
+  roll_deg: [-1.0, 1.0]
+  target_y_m: [8.0, 15.0]
+  near_width_frac: [0.5, 0.9]
+  margin_px: 15
+  color_jitter: 12
+  brightness_gain: [0.8, 1.15]
+  line_level: [200, 250]
+  blur_sigma: [0.4, 1.2]
+  noise_sigma: [2.0, 6.0]
+  jpeg_quality: [75, 95]
+  n_people: [2, 5]
+  white_clothes_prob: 0.3
+  player_speed_mps: 4.0
+  shadow_prob: 0.3
+  scoreboard_prob: 0.7
+  eval_spacing_m: 0.25
+  surfaces:
+    hard_blue: {court: [150, 95, 40], surround: [70, 125, 60]}
+    hard_green: {court: [85, 125, 60], surround: [70, 95, 55]}
+    hard_grey: {court: [75, 75, 75], surround: [55, 55, 55]}
+    clay: {court: [60, 100, 185], surround: [60, 100, 185]}
+    grass: {court: [60, 150, 80], surround: [60, 150, 80], stripes: 0.08}
