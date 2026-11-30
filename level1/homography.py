@@ -73,7 +73,8 @@ def dlt_homography(src: np.ndarray, dst: np.ndarray, normalize: bool = True) -> 
 def apply_homography(H: np.ndarray, pts: np.ndarray) -> np.ndarray:
     p = _as_points(pts)
     q = np.c_[p, np.ones(len(p))] @ np.asarray(H, dtype=np.float64).T
-    return q[:, :2] / q[:, 2:3]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return q[:, :2] / q[:, 2:3]
 
 
 # Returns the inverse homography scaled so its last entry is 1
@@ -85,3 +86,43 @@ def invert_homography(H: np.ndarray) -> np.ndarray:
 # Returns the per point distance between H applied to src and dst
 def reprojection_errors(H: np.ndarray, src: np.ndarray, dst: np.ndarray) -> np.ndarray:
     return np.linalg.norm(apply_homography(H, src) - _as_points(dst), axis=1)
+
+
+# Normalized DLT for a batch of N correspondence sets of K points each returning N homographies with NaN where degenerate
+def dlt_homography_batch(src: np.ndarray, dst: np.ndarray) -> np.ndarray:
+    src, dst = np.asarray(src, np.float64), np.asarray(dst, np.float64)
+    n, k = src.shape[:2]
+
+    # Batched Hartley normalization returning normalized points and the similarity matrices
+    def normalize(p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        c = p.mean(axis=1, keepdims=True)
+        d = np.linalg.norm(p - c, axis=2).mean(axis=1)
+        s = np.sqrt(2.0) / np.where(d < 1e-12, np.nan, d)
+        T = np.zeros((n, 3, 3))
+        T[:, 0, 0] = T[:, 1, 1] = s
+        T[:, 0, 2], T[:, 1, 2], T[:, 2, 2] = -s * c[:, 0, 0], -s * c[:, 0, 1], 1.0
+        return (p - c) * s[:, None, None], T
+
+    sn, Ts = normalize(src)
+    dn, Td = normalize(dst)
+    x, y, u, v = sn[..., 0], sn[..., 1], dn[..., 0], dn[..., 1]
+    z, o = np.zeros_like(x), np.ones_like(x)
+    A = np.empty((n, 2 * k, 9))
+    A[:, 0::2] = np.stack([-x, -y, -o, z, z, z, u * x, u * y, u], axis=2)
+    A[:, 1::2] = np.stack([z, z, z, -x, -y, -o, v * x, v * y, v], axis=2)
+    bad = ~np.isfinite(A).all(axis=(1, 2))
+    A[bad] = 0.0
+    _, sv, Vt = np.linalg.svd(A)
+    bad |= sv[:, 7] < 1e-10 * np.maximum(sv[:, 0], 1e-300)
+    Hn = Vt[:, -1].reshape(n, 3, 3)
+    Td_inv = np.zeros_like(Td)
+    sd = Td[:, 0, 0]
+    Td_inv[:, 0, 0] = Td_inv[:, 1, 1] = 1.0 / np.where(bad, 1.0, sd)
+    Td_inv[:, 0, 2], Td_inv[:, 1, 2] = -Td[:, 0, 2] / np.where(bad, 1.0, sd), -Td[:, 1, 2] / np.where(bad, 1.0, sd)
+    Td_inv[:, 2, 2] = 1.0
+    H = Td_inv @ Hn @ np.where(bad[:, None, None], np.eye(3), Ts)
+    scale = H[:, 2, 2]
+    bad |= np.abs(scale) < 1e-12 * np.abs(H).max(axis=(1, 2))
+    H = H / np.where(bad, 1.0, scale)[:, None, None]
+    H[bad] = np.nan
+    return H

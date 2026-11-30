@@ -83,6 +83,33 @@ kp:
   subpix_refine: false
   subpix_win: 3
 
+# Model matching and homography estimation
+fit:
+  max_cond: 1000000.0
+  min_area_frac: 0.05
+  max_point_extent: 2.0
+  coarse_spacing_m: 0.6
+  coarse_tolerance_px: 1
+  coarse_keep: 300
+  penalty: 0.5
+  top_k: 20
+  chunk: 40000
+  assoc_px: 6.0
+  ransac_px: 2.0
+  ransac_iters: 300
+  refine_rounds: 2
+  min_inliers: 4
+  confident_inliers: 6
+  max_rms_px: 10.0
+  min_score_ratio: 0.5
+  min_hit_ratio_few: 0.45
+
+# Rectified top down view
+rect:
+  cm_per_px: 2.0
+  margin_m: 1.0
+  draw_model: true
+
 # Synthetic scenes with colors in BGR
 synth:
   supersample: 3

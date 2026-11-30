@@ -11,9 +11,12 @@ from typing import Any, Callable
 import cv2
 import numpy as np
 
+from .background import median_background
 from .config import get, load_config, resolve_path
 from .court_model import CENTER_X, COURT_LENGTH, DOUBLES_WIDTH, KEYPOINTS, NET_Y, CourtModel
 from .homography import apply_homography, dlt_homography, invert_homography
+from .model_fit import fit_model
+from .run import run_front_end
 
 NET_POST_X = (-0.914, DOUBLES_WIDTH + 0.914)
 NET_HEIGHT_POST = 1.07
@@ -439,6 +442,18 @@ def oracle_estimator(sigma_px: float, ids: tuple[int, ...], seed: int) -> Callab
     return est
 
 
+# Returns an estimator that runs the automatic pipeline on a scene using the median background for clips
+def pipeline_estimator(cfg: dict[str, Any]) -> Callable[[SynthScene], np.ndarray | None]:
+    # Runs the front end and model fit on one scene and returns H_img2court or None when the fit fails
+    def est(scene: SynthScene) -> np.ndarray | None:
+        img = scene.frames[0] if len(scene.frames) == 1 else median_background(scene.frames, 1e9)[0]
+        fe = run_front_end(img, cfg)
+        fr = fit_model(fe.lines, fe.keypoints, fe.mask.mask, cfg)
+        return None if fr.status == "auto_failed" else fr.H_img2court
+
+    return est
+
+
 # Tiles the first frames of several scenes into one preview image
 def contact_sheet(frames: list[np.ndarray], cols: int = 4, width: int = 480) -> np.ndarray:
     tiles = [cv2.resize(f, (width, int(f.shape[0] * width / f.shape[1]))) for f in frames]
@@ -457,6 +472,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--oracle-sigma", type=float, nargs="*", default=[0.0, 0.5, 1.0, 2.0],
                     help="keypoint noise levels in px for the DLT sanity check")
     ap.add_argument("--no-save", action="store_true", help="do not write scenes to disk")
+    ap.add_argument("--evaluate", action="store_true", help="run the automatic pipeline on every scene and report errors")
     ap.add_argument("--config", default=None)
     args = ap.parse_args(argv)
     cfg = load_config(args.config)
@@ -468,8 +484,12 @@ def main(argv: list[str] | None = None) -> int:
     previews = []
     kept: list[SynthScene] = []
     surfaces: dict[str, int] = {}
+    evals: list[dict[str, Any]] = []
+    est = pipeline_estimator(cfg) if args.evaluate else None
     for seed in seeds:
         scene = generate_scene(seed, cfg, args.frames)
+        if est is not None:
+            evals += evaluate_estimator(est, [scene], cfg)
         surfaces[scene.look["surface"]] = surfaces.get(scene.look["surface"], 0) + 1
         if len(previews) < 12:
             previews.append(scene.frames[0])
@@ -483,6 +503,19 @@ def main(argv: list[str] | None = None) -> int:
     cv2.imwrite(str(out_dir / "preview.png"), contact_sheet(previews))
     print(f"preview written to {out_dir / 'preview.png'}")
 
+    if evals:
+        ok = [r for r in evals if r["ok"]]
+        means = np.array([r["boundary"]["mean"] for r in ok])
+        print(f"pipeline accepted {len(ok)} of {len(evals)} scenes")
+        if len(means):
+            print(f"boundary error cm  mean {means.mean():.2f}  median {np.median(means):.2f}  "
+                  f"under 1 cm {np.mean(means < 1) * 100:.0f}%  under 5 cm {np.mean(means < 5) * 100:.0f}%  max {means.max():.1f}")
+            by_surface: dict[str, list[float]] = {}
+            for r in ok:
+                by_surface.setdefault(r["surface"], []).append(r["boundary"]["mean"])
+            print("  by surface " + "  ".join(f"{k} {np.median(v):.2f}" for k, v in sorted(by_surface.items())))
+        with open(out_dir / "evaluation.json", "w") as f:
+            json.dump(evals, f, indent=1)
     if args.oracle_sigma:
         print(f"DLT from noisy true keypoints on {len(kept)} scenes  boundary error in cm")
         print(f"{'sigma px':>9} {'4 corners mean':>15} {'4 corners max':>14} {'14 points mean':>15} {'14 points max':>14}")
