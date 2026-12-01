@@ -158,7 +158,7 @@ def angle_to_point_deg(line: Line, p: np.ndarray) -> float:
     return float(np.degrees(np.arccos(np.clip(cosang, -1.0, 1.0))))
 
 
-# Finds the vanishing point by consensus over pairwise intersections and marks sidelines far from it as low confidence
+# Finds the vanishing point above the sidelines by consensus over pairwise intersections and marks sidelines far from it as low confidence
 def check_vanishing_point(lines: list[Line], max_angle_deg: float) -> np.ndarray | None:
     side = [l for l in lines if l.family == "sideline"]
     if len(side) < 2:
@@ -170,6 +170,8 @@ def check_vanishing_point(lines: list[Line], max_angle_deg: float) -> np.ndarray
             if abs(p[2]) < 1e-12:
                 continue
             p = p[:2] / p[2]
+            if p[1] >= min(side[i].endpoints[:, 1].min(), side[j].endpoints[:, 1].min()):
+                continue
             score = sum(l.support for l in side if angle_to_point_deg(l, p) <= max_angle_deg)
             if score > best_score:
                 best, best_score = p, score

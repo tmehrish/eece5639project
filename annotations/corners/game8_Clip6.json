@@ -1,0 +1,82 @@
+{
+  "schema": "corners-1.0",
+  "clip_id": "game8_Clip6",
+  "mode": "corners",
+  "annotator": "tanay",
+  "timestamp": "2026-12-01T00:19:22+00:00",
+  "frame_used": {
+    "type": "median",
+    "clip_dir": "/Users/tanaymehrish/Downloads/Dataset 2/game8/Clip6",
+    "n_frames": 45,
+    "frames": [
+      "0000.jpg",
+      "0003.jpg",
+      "0006.jpg",
+      "0009.jpg",
+      "0012.jpg",
+      "0015.jpg",
+      "0018.jpg",
+      "0021.jpg",
+      "0024.jpg",
+      "0027.jpg",
+      "0030.jpg",
+      "0032.jpg",
+      "0035.jpg",
+      "0038.jpg",
+      "0041.jpg",
+      "0044.jpg",
+      "0047.jpg",
+      "0050.jpg",
+      "0053.jpg",
+      "0056.jpg",
+      "0059.jpg",
+      "0062.jpg",
+      "0065.jpg",
+      "0068.jpg",
+      "0071.jpg",
+      "0074.jpg",
+      "0077.jpg",
+      "0080.jpg",
+      "0083.jpg",
+      "0086.jpg",
+      "0089.jpg",
+      "0092.jpg",
+      "0095.jpg",
+      "0098.jpg",
+      "0100.jpg",
+      "0103.jpg",
+      "0106.jpg",
+      "0109.jpg",
+      "0112.jpg",
+      "0115.jpg",
+      "0118.jpg",
+      "0121.jpg",
+      "0124.jpg",
+      "0127.jpg",
+      "0130.jpg"
+    ]
+  },
+  "static_check": true,
+  "image_size": [
+    1280,
+    720
+  ],
+  "points": {
+    "1": [
+      380.0,
+      236.0
+    ],
+    "2": [
+      896.0,
+      234.0
+    ],
+    "3": [
+      205.0,
+      598.0
+    ],
+    "4": [
+      1073.0,
+      594.0
+    ]
+  }
+}
