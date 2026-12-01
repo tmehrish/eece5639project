@@ -1,0 +1,62 @@
+# Level 2 ball detection and tracking. Tune on development games only.
+
+paths:
+  outputs_dir: outputs/level2
+  # null means take the value from configs/level1.yaml so the data path lives in one place
+  tracknet_root: null
+  level1_outputs_dir: null
+
+fps: 30
+
+detector:
+  method: median            # median or diff3 or mog2
+  bg_num_frames: 60         # frames sampled for the median background
+  blur_ksize: 3             # Gaussian blur before differencing
+  diff_threshold: 15        # synthetic sweep: 12 too noisy, 25 misses the far ball; retune on real dev clips
+  open_ksize: 2             # opening removes speckle
+  dilate_ksize: 3           # dilation reconnects motion blurred streaks
+  min_area: 2               # px at 1280x720
+  max_area: 400
+  max_aspect: 4.0           # motion blur stretches the ball
+  player_area: 1500         # blobs larger than this are treated as people
+  player_margin: 15         # small blobs this close to a person blob are dropped
+  max_candidates: 10
+  mog2_history: 50
+  mog2_var_threshold: 16
+
+court_prior:                # integration with the Level 1 result
+  use: true
+  side_margin_m: 4.0        # search region beyond the doubles sidelines
+  end_margin_m: 7.0         # search region beyond the baselines
+  up_px: 320                # extra search height above the court for a ball in the air
+  size_prior: true          # score blobs against the expected ball size at their image position
+  ball_diameter_m: 0.067
+
+kalman:                     # state x y vx vy ax ay in px px/s px/s^2
+  meas_std: 2.0
+  accel_noise_std: 30.0
+  init_vel_std: 900.0
+  init_acc_std: 1000.0
+
+tracker:
+  gate_chi2: 9.21           # 99 percent gate with 2 degrees of freedom
+  wide_gate_chi2: 50.0      # second chance gate for hits and bounces
+  q_boost: 25.0             # covariance inflation after a wide gate match
+  confirm_hits: 3           # confirm a track after this many hits
+  confirm_window: 5         # within this many frames
+  max_coast: 6              # frames predicted through occlusion before deleting
+  min_step_px: 6.0          # the ball moves faster than this per frame; people and shoes move slower
+
+eval:
+  tol_px: 5.0
+
+synth:                      # ball added to Level 1 synthetic scenes
+  n_frames: 60
+  exposure_frac: 0.5        # fraction of the frame interval the shutter is open
+  blur_subsamples: 7
+  restitution: 0.75
+  bounce_friction: 0.8
+  bounce_time_s: [0.85, 1.25]
+  start_height_m: [0.8, 1.4]
+  near_line_m: 0.4          # bounces land within this distance of a boundary line
+  ball_bgr: [60, 225, 210]
