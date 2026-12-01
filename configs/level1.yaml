@@ -110,6 +110,42 @@ rect:
   margin_m: 1.0
   draw_model: true
 
+# Validation gates and how detected lines are matched to model lines after mapping through H
+validate:
+  max_rms_px: 10.0
+  max_parallel_deg: 1.0
+  max_aspect_pct: 2.0
+  match_dist_m: 0.5
+  match_angle_deg: 10.0
+  grid_m: 0.5
+  boundary_spacing_m: 0.25
+
+# Court plane uncertainty by Monte Carlo where a null sigma_px_auto means the noise is estimated from each fit
+unc:
+  enabled: true
+  n_samples: 500
+  spacing_m: 0.25
+  grid_m: 0.5
+  margin_m: 1.0
+  sigma_px_auto: null
+  sigma_px_min: 0.5
+  sigma_px_fallback: 1.5
+  sigma_px_manual: 1.37
+  k_sigma: 2.0
+
+# Surface and lighting of each TrackNet game for grouping results
+tracknet_games:
+  game1: {surface: hard, lighting: outdoor}
+  game2: {surface: grass, lighting: outdoor}
+  game3: {surface: hard, lighting: outdoor}
+  game4: {surface: clay, lighting: outdoor}
+  game5: {surface: hard, lighting: outdoor}
+  game6: {surface: clay, lighting: outdoor}
+  game7: {surface: hard, lighting: indoor}
+  game8: {surface: clay, lighting: indoor}
+  game9: {surface: hard, lighting: outdoor}
+  game10: {surface: hard, lighting: sun and shadow}
+
 # Synthetic scenes with colors in BGR
 synth:
   supersample: 3

@@ -17,6 +17,7 @@ from .court_model import CENTER_X, COURT_LENGTH, DOUBLES_WIDTH, KEYPOINTS, NET_Y
 from .homography import apply_homography, dlt_homography, invert_homography
 from .model_fit import fit_model
 from .run import run_front_end
+from .validate import boundary_error_cm
 
 NET_POST_X = (-0.914, DOUBLES_WIDTH + 0.914)
 NET_HEIGHT_POST = 1.07
@@ -386,25 +387,6 @@ def save_scene(scene: SynthScene, out_dir: Path) -> Path:
     with open(d / "gt.json", "w") as f:
         json.dump(scene.gt, f, indent=2)
     return d
-
-
-# Court plane error in cm along the singles boundary lines when an estimated homography replaces the true one
-def boundary_error_cm(H_est_img2court: np.ndarray, H_true_court2img: np.ndarray, spacing_m: float = 0.25) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    tot_all, perp_all = [], []
-    for name, b in CourtModel().boundary_lines().items():
-        p0, p1 = b["p0"], b["p1"]
-        n = int(np.floor(np.linalg.norm(p1 - p0) / spacing_m)) + 1
-        pts = p0 + (p1 - p0) * np.linspace(0.0, 1.0, n)[:, None]
-        err = apply_homography(H_est_img2court, apply_homography(H_true_court2img, pts)) - pts
-        tot = np.linalg.norm(err, axis=1) * 100.0
-        perp = np.abs(err @ b["inside_normal"]) * 100.0
-        out[name] = {"mean": float(tot.mean()), "max": float(tot.max()), "perp_mean": float(perp.mean())}
-        tot_all.append(tot)
-        perp_all.append(perp)
-    tot_all, perp_all = np.concatenate(tot_all), np.concatenate(perp_all)
-    out["mean"], out["max"], out["perp_mean"] = float(tot_all.mean()), float(tot_all.max()), float(perp_all.mean())
-    return out
 
 
 # Pixel distance between keypoints projected by an estimated homography and the true keypoints

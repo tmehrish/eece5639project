@@ -81,7 +81,7 @@ def test_build_and_roundtrip(tmp_path):
     assert back.keypoints_px == res.keypoints_px
 
 
-# The image_to_court and court_to_image functions are inverses and position_sigma_cm is not available yet
+# The image_to_court and court_to_image functions are inverses and position_sigma_cm refuses a result without a map
 def test_api_mapping_roundtrip():
     res = build_manual_result(annotation([1, 2, 3, 4]), load_config())
     uv = apply_homography(H_C2I, KEYPOINTS)
@@ -90,7 +90,7 @@ def test_api_mapping_roundtrip():
     assert np.allclose(api.court_to_image(xy, res.H_court2img), uv, atol=1e-6)
     assert api.image_to_court(uv[0], res.H_img2court).shape == (1, 2)
     assert set(api.boundary_lines()) == {"far_baseline", "near_baseline", "left_singles", "right_singles"}
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(ValueError):
         api.position_sigma_cm(xy, res)
 
 

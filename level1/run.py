@@ -13,7 +13,7 @@ import numpy as np
 
 from .background import compute_background
 from .config import config_hash, get, git_commit, load_config, resolve_path
-from .court_model import CourtModel
+from .court_model import KEYPOINTS, CourtModel
 from .io_schema import Level1Result
 from .keypoints import Keypoint, candidate_keypoints, draw_keypoints
 from .line_detect import Line, detect_lines, draw_lines
@@ -21,6 +21,8 @@ from .line_mask import LineMask, compute_line_mask, mask_debug_image
 from .manual_h import ManualH, compute_manual_H, load_annotation, parse_points
 from .model_fit import FitResult, draw_model_overlay, fit_model
 from .rectify import rectify
+from .uncertainty import UncertaintyMap, compute_uncertainty, save_heatmap, sigma_px_auto
+from .validate import aspect_error_pct, parallelism_deg, vs_manual_cm
 
 log = logging.getLogger(__name__)
 
@@ -88,6 +90,7 @@ class Level1Run:
     front: FrontEnd
     fit: FitResult
     rectified: np.ndarray | None
+    unc_map: UncertaintyMap | None = None
 
 
 # Loads the manual homography from an annotation file given directly or found in the annotations folder
@@ -96,6 +99,37 @@ def load_manual(sid: str, manual_path: Path | None, cfg: dict[str, Any]) -> Manu
     if not Path(path).exists():
         return None
     return compute_manual_H(parse_points(load_annotation(path)["points"]))
+
+
+# Builds the validation block with reprojection RMS and parallelism and aspect and agreement with the manual homography
+def build_validation(fe: FrontEnd, H_i2c: np.ndarray | None, source: str, kps: dict[int, tuple[float, float]],
+                     rms: float | None, manual: ManualH | None, cfg: dict[str, Any]) -> dict[str, Any]:
+    val: dict[str, Any] = {"reproj_rms_px": rms, "parallelism_deg": None, "aspect_error_pct": None, "vs_manual_cm": None}
+    if H_i2c is None or not np.all(np.isfinite(H_i2c)):
+        return val
+    model = CourtModel.from_config(cfg)
+    val["parallelism_deg"] = parallelism_deg(fe.lines, H_i2c, model, cfg)
+    if source == "auto":
+        val["aspect_error_pct"] = aspect_error_pct(kps, H_i2c, model.centerline_keypoints())
+        if manual is not None:
+            val["vs_manual_cm"] = vs_manual_cm(H_i2c, manual.H_court2img, cfg)
+    else:
+        val["aspect_error_pct"] = aspect_error_pct(manual.points, H_i2c, KEYPOINTS)
+    return val
+
+
+# Monte Carlo uncertainty of the homography in use from the keypoints it was fitted to
+def uncertainty_for(H_c2i: np.ndarray, source: str, ids: list[int], rms: float | None, manual: ManualH | None,
+                    cfg: dict[str, Any]) -> UncertaintyMap:
+    if source == "manual":
+        return manual_uncertainty(manual, cfg)
+    xy = CourtModel.from_config(cfg).centerline_keypoints()[np.array(ids) - 1]
+    return compute_uncertainty(H_c2i, xy, sigma_px_auto(rms, len(ids), cfg), cfg)
+
+
+# Monte Carlo uncertainty of a manual homography with the measured click noise
+def manual_uncertainty(manual: ManualH, cfg: dict[str, Any]) -> UncertaintyMap:
+    return compute_uncertainty(manual.H_court2img, KEYPOINTS[np.array(manual.ids) - 1], float(get(cfg, "unc.sigma_px_manual")), cfg)
 
 
 # Runs the full pipeline on one image and falls back to the manual homography when the automatic fit fails
@@ -127,17 +161,35 @@ def process_image(img: np.ndarray, sid: str, cfg: dict[str, Any], static: bool |
         H_img2court_manual=None if manual is None else manual.H_img2court,
         keypoints_px=kps,
         inlier_ids=ids,
-        validation={"reproj_rms_px": rms, "parallelism_deg": None, "aspect_error_pct": None, "vs_manual_cm": None},
+        validation=build_validation(fe, H_i2c, source, kps, rms, manual, cfg),
         config_hash=config_hash(cfg),
         git_commit=git_commit(),
     )
+    umap = None
+    if get(cfg, "unc.enabled") and H_c2i is not None and (source == "manual" or status != "auto_failed"):
+        umap = uncertainty_for(H_c2i, source, ids, rms, manual, cfg)
+        result.uncertainty = {"sigma_px_used": umap.sigma_px, "boundary_sigma_cm": umap.summary(),
+                              "map_file": f"{sid}_uncertainty.npz"}
+        result.unc_map = umap
     if debug_dir is not None:
         write_debug(fe, debug_dir)
         model = CourtModel.from_config(cfg)
         cv2.imwrite(str(debug_dir / "06_model_overlay.png"), draw_model_overlay(img, H_c2i, model, kps))
         if rect is not None:
             cv2.imwrite(str(debug_dir / "07_rectified.png"), rect)
-    return Level1Run(result, fe, fit, rect)
+    return Level1Run(result, fe, fit, rect, umap)
+
+
+# Writes the result file and the rectified image and the uncertainty map with its heat map
+def save_outputs(run: Level1Run, out_dir: Path) -> Path:
+    sid = run.result.clip_id
+    out = run.result.save(out_dir / f"{sid}.json")
+    if run.rectified is not None:
+        cv2.imwrite(str(out_dir / f"{sid}_rectified.png"), run.rectified)
+    if run.unc_map is not None:
+        run.unc_map.save(out_dir / f"{sid}_uncertainty.npz")
+        save_heatmap(run.unc_map, out_dir / f"{sid}_uncertainty.png", f"{sid} perpendicular 1 sigma cm")
+    return out
 
 
 # Command line that runs the full pipeline on one clip or image and writes the result and rectified and debug images
@@ -157,9 +209,7 @@ def main(argv: list[str] | None = None) -> int:
     debug_dir = out_dir / "debug" / sid if get(cfg, "debug") else None
     img, static = load_input(source, cfg, debug_dir)
     run = process_image(img, sid, cfg, static, load_manual(sid, args.manual, cfg), debug_dir)
-    out = run.result.save(out_dir / f"{sid}.json")
-    if run.rectified is not None:
-        cv2.imwrite(str(out_dir / f"{sid}_rectified.png"), run.rectified)
+    out = save_outputs(run, out_dir)
     ms = "  ".join(f"{k} {v * 1000:.0f} ms" for k, v in run.front.timings.items())
     rms = run.result.validation["reproj_rms_px"]
     rms_txt = "none" if rms is None else f"{rms:.2f} px"

@@ -4,7 +4,7 @@ import argparse
 import json
 import logging
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -43,13 +43,14 @@ def load_annotation(path: str | Path) -> dict[str, Any]:
     return ann
 
 
-# Manual homography in both directions with the keypoint IDs used and their image reprojection errors
+# Manual homography in both directions with the keypoint IDs and clicked points used and their image reprojection errors
 @dataclass
 class ManualH:
     H_img2court: np.ndarray
     H_court2img: np.ndarray
     ids: list[int]
     residuals_px: np.ndarray
+    points: dict[int, tuple[float, float]] = field(default_factory=dict)
 
     # Returns the RMS image reprojection error in pixels
     @property
@@ -89,7 +90,7 @@ def compute_manual_H(points: dict[int, tuple[float, float]]) -> ManualH:
     H_img2court = dlt_homography(uv, xy)
     H_court2img = invert_homography(H_img2court)
     residuals = reprojection_errors(H_court2img, xy, uv)
-    return ManualH(H_img2court, H_court2img, ids, residuals)
+    return ManualH(H_img2court, H_court2img, ids, residuals, {i: points[i] for i in ids})
 
 
 # Builds a Level 1 result with source manual from one annotation
