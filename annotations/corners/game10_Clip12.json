@@ -1,0 +1,82 @@
+{
+  "schema": "corners-1.0",
+  "clip_id": "game10_Clip12",
+  "mode": "corners",
+  "annotator": "tanay",
+  "timestamp": "2026-12-01T00:23:25+00:00",
+  "frame_used": {
+    "type": "median",
+    "clip_dir": "/Users/tanaymehrish/Downloads/Dataset 2/game10/Clip12",
+    "n_frames": 45,
+    "frames": [
+      "0000.jpg",
+      "0013.jpg",
+      "0027.jpg",
+      "0040.jpg",
+      "0053.jpg",
+      "0066.jpg",
+      "0080.jpg",
+      "0093.jpg",
+      "0106.jpg",
+      "0120.jpg",
+      "0133.jpg",
+      "0146.jpg",
+      "0160.jpg",
+      "0173.jpg",
+      "0186.jpg",
+      "0199.jpg",
+      "0213.jpg",
+      "0226.jpg",
+      "0239.jpg",
+      "0253.jpg",
+      "0266.jpg",
+      "0279.jpg",
+      "0292.jpg",
+      "0306.jpg",
+      "0319.jpg",
+      "0332.jpg",
+      "0346.jpg",
+      "0359.jpg",
+      "0372.jpg",
+      "0386.jpg",
+      "0399.jpg",
+      "0412.jpg",
+      "0425.jpg",
+      "0439.jpg",
+      "0452.jpg",
+      "0465.jpg",
+      "0479.jpg",
+      "0492.jpg",
+      "0505.jpg",
+      "0519.jpg",
+      "0532.jpg",
+      "0545.jpg",
+      "0558.jpg",
+      "0572.jpg",
+      "0585.jpg"
+    ]
+  },
+  "static_check": true,
+  "image_size": [
+    1280,
+    720
+  ],
+  "points": {
+    "1": [
+      412.0,
+      165.0
+    ],
+    "2": [
+      856.0,
+      162.0
+    ],
+    "3": [
+      230.0,
+      570.0
+    ],
+    "4": [
+      1057.0,
+      568.0
+    ]
+  }
+}
