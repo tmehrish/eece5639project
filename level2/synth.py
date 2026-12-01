@@ -154,17 +154,45 @@ def save_ball_scene(scene: BallScene, root: Path, game: str = "game1", clip: str
     return d
 
 
+# One still image of a clip with the true path in red and the tracked path in green or orange where predicted
+def trajectory_image(scene: BallScene, track: Any, roi: np.ndarray | None = None) -> np.ndarray:
+    k = int(round(scene.bounces[0]["t_frame"])) if scene.bounces else len(scene.frames) // 2
+    img = scene.frames[min(k, len(scene.frames) - 1)].copy()
+    if roi is not None:
+        edges = cv2.morphologyEx(roi, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)) > 0
+        img[edges] = (255, 200, 0)
+    gt = scene.labels
+    for a, b in zip(gt.itertuples(), gt.iloc[1:].itertuples()):
+        if np.isfinite([a.x, a.y, b.x, b.y]).all():
+            cv2.line(img, (int(a.x), int(a.y)), (int(b.x), int(b.y)), (0, 0, 255), 2, cv2.LINE_AA)
+    for st, x, y in track.df[["state", "x", "y"]].itertuples(index=False):
+        if st != "none":
+            cv2.circle(img, (int(round(x)), int(round(y))), 4,
+                       (0, 220, 0) if st == "detected" else (0, 165, 255), -1, cv2.LINE_AA)
+    if scene.bounces:
+        uv, _ = scene.camera.project(np.array([[*scene.bounces[0]["court_xy"], 0.0]]))
+        cv2.drawMarker(img, (int(uv[0, 0]), int(uv[0, 1])), (255, 0, 255), cv2.MARKER_DIAMOND, 18, 2)
+    legend = (("true path", (0, 0, 255)), ("tracked: detected", (0, 220, 0)),
+              ("tracked: predicted", (0, 165, 255)), ("true bounce", (255, 0, 255)), ("search region", (255, 200, 0)))
+    cv2.rectangle(img, (10, 12), (290, 22 + 30 * len(legend)), (20, 20, 20), -1)
+    for i, (txt, col) in enumerate(legend):
+        cv2.putText(img, txt, (20, 40 + 30 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.8, col, 2, cv2.LINE_AA)
+    return img
+
+
 # Command line that generates synthetic ball clips and scores the tracker with and without the court prior
 def main(argv: list[str] | None = None) -> int:
     from .court_prior import prior_from_result
     from .detect import BallDetector, frames_from_list
     from .evaluate import detector_recall, evaluate_track, summarize
     from .tracker import track_candidates
+    from .viz import draw_ball, write_video
 
     ap = argparse.ArgumentParser(description="Evaluate Level 2 on synthetic clips with exact ground truth")
     ap.add_argument("--n", type=int, default=10, help="number of clips")
     ap.add_argument("--seed", type=int, default=100)
     ap.add_argument("--save", action="store_true", help="also write the clips in TrackNet layout")
+    ap.add_argument("--video", action="store_true", help="write an overlay video and a summary image per clip")
     ap.add_argument("--config", default=None)
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
@@ -176,12 +204,25 @@ def main(argv: list[str] | None = None) -> int:
         sc = generate_ball_scene(args.seed + i, cfg, l1_cfg)
         if args.save:
             save_ball_scene(sc, out_dir / "clips", "game1", f"Clip{i + 1}")
+        line = f"{sc.scene_id}"
         for name, prior in (("no prior", None), ("court prior", prior_from_result(sc.level1_result(), cfg))):
             cands = BallDetector(cfg, prior).detect_clip(frames_from_list(sc.frames))
-            r = evaluate_track(track_candidates(cands, sc.scene_id, cfg), sc.labels, tol)
+            track = track_candidates(cands, sc.scene_id, cfg)
+            r = evaluate_track(track, sc.labels, tol)
             r["det_recall"] = detector_recall(cands, sc.labels, tol)
             r["mean_candidates"] = float(np.mean([len(c) for c in cands]))
             res[name].append(r)
+            line += f"  {name} F1 {r['f1']:.3f}"
+            if args.video and prior is not None:
+                roi = prior.roi_mask
+                gt = sc.labels
+                vdir = out_dir / "videos"
+                write_video((draw_ball(f, track, i, gt_xy=(gt.x[i], gt.y[i]), roi=roi)
+                             for i, f in enumerate(sc.frames)), vdir / f"{sc.scene_id}.mp4", float(get(cfg, "fps")))
+                vdir.mkdir(parents=True, exist_ok=True)
+                cv2.imwrite(str(vdir / f"{sc.scene_id}_summary.png"), trajectory_image(sc, track, roi))
+        print(line)
+    print()
     for name, rs in res.items():
         table = summarize(rs)
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -190,6 +231,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{name:12s} F1 {a.f1:.3f}  P {a.precision:.3f}  R {a.recall:.3f}  err {a.mean_err_px:.2f} px  "
               f"det_recall {a.det_recall:.3f}  candidates/frame {a.mean_candidates:.1f}  "
               f"occluded recall {a.recall_vis3:.2f}  bounce recall {a.recall_bounce:.2f}")
+    if args.video:
+        print(f"\nvideos and summary images written to {out_dir / 'videos'}")
     return 0
 
 

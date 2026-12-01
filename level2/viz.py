@@ -35,6 +35,7 @@ def draw_ball(frame: np.ndarray, track: BallTrack, f: int, tail: int = 12,
                    GREEN if r["state"] == STATE_DETECTED else ORANGE, 2, cv2.LINE_AA)
     if gt_xy is not None and np.all(np.isfinite(gt_xy)):
         cv2.drawMarker(img, (int(round(gt_xy[0])), int(round(gt_xy[1]))), RED, cv2.MARKER_CROSS, 10, 1)
+    cv2.rectangle(img, (10, 10), (330, 52), (20, 20, 20), -1)
     cv2.putText(img, f"frame {f}  {r['state']}", (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 1.0, WHITE, 2, cv2.LINE_AA)
     return img
 
