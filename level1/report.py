@@ -59,3 +59,22 @@ def write_csv(rows: list[dict[str, Any]], path: str | Path) -> Path:
 # Fraction as a percent string
 def pct(k: int, n: int) -> str:
     return "-" if n == 0 else f"{100.0 * k / n:.1f}%"
+
+
+# Reads metrics rows back from a CSV file converting numbers and booleans and empty cells
+def read_rows(path: Path) -> list[dict[str, Any]]:
+    # Converts one CSV cell to None or a bool or a number or leaves it as text
+    def conv(x: str) -> Any:
+        if x == "":
+            return None
+        if x in ("True", "False"):
+            return x == "True"
+        for t in (int, float):
+            try:
+                return t(x)
+            except ValueError:
+                pass
+        return x
+
+    with open(path, newline="") as f:
+        return [{k: conv(v) for k, v in r.items()} for r in csv.DictReader(f)]

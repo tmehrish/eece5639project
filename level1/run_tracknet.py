@@ -13,7 +13,8 @@ import numpy as np
 from .annotate_corners import clip_id_for, clips_for_games, parse_games
 from .config import get, load_config, resolve_path
 from .court_model import BOUNDARY_NAMES
-from .report import describe, md_table, pct, stats_row, write_csv
+from .io_schema import Level1Result
+from .report import describe, md_table, pct, read_rows, stats_row, write_csv
 from .run import load_input, load_manual, manual_uncertainty, process_image, save_outputs
 from .validate import boundary_error_cm, is_success
 
@@ -116,14 +117,15 @@ def write_summary(rows: list[dict[str, Any]], spreads: dict[str, tuple], cfg: di
     L.append(md_table(["metric", "n", "mean", "median", "p90", "max"], rws) + "\n")
 
     L.append("## Court plane uncertainty perpendicular to each boundary line\n")
+    L.append("Automatic columns cover successful clips only\n")
     L.append("Automatic fits use the pixel noise estimated from each fit and manual homographies use the measured click noise of "
              f"{float(get(cfg, 'unc.sigma_px_manual')):.2f} px\n")
     L.append("Values are 1 sigma in cm with the median over clips of the per line mean and the worst point over all clips\n")
     L.append(f"The suggested call threshold for Level 3 is {k:g} times sigma\n")
     rws = []
     for n in BOUNDARY_NAMES:
-        a_mean = describe(r.get(f"sigma_perp_mean_{n}_cm") for r in acc)["median"]
-        a_max = describe(r.get(f"sigma_perp_max_{n}_cm") for r in acc)["max"]
+        a_mean = describe(r.get(f"sigma_perp_mean_{n}_cm") for r in ok)["median"]
+        a_max = describe(r.get(f"sigma_perp_max_{n}_cm") for r in ok)["max"]
         m_mean = describe(r.get(f"manual_sigma_perp_mean_{n}_cm") for r in rows)["median"]
         m_max = describe(r.get(f"manual_sigma_perp_max_{n}_cm") for r in rows)["max"]
         rws.append([n, a_mean, a_max, k * a_max, m_mean, m_max, k * m_max])
@@ -139,11 +141,22 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Run Level 1 on TrackNet clips and compare with the manual homographies")
     ap.add_argument("--games", default="1-10", help="game numbers such as 7-10")
     ap.add_argument("--no-debug", action="store_true", help="skip the debug images")
+    ap.add_argument("--summary-only", action="store_true", help="rebuild the summary from the saved metrics and results")
     ap.add_argument("--config", default=None)
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
     cfg = load_config(args.config)
     out_dir = resolve_path(cfg, "outputs_dir")
+    eval_dir = out_dir / "eval" / "tracknet"
+    if args.summary_only:
+        rows = read_rows(eval_dir / "metrics.csv")
+        accepted: dict[str, list] = {}
+        for r in rows:
+            if r["success"]:
+                accepted.setdefault(r["game"], []).append(Level1Result.load(out_dir / f"{r['clip_id']}.json").H_img2court)
+        s = write_summary(rows, {g: game_spread(Hs) for g, Hs in accepted.items()}, cfg, eval_dir / "summary.md")
+        print(f"summary written to {s}")
+        return 0
     debug = bool(get(cfg, "debug")) and not args.no_debug
     clips = clips_for_games(resolve_path(cfg, "tracknet_root"), parse_games(args.games))
     rows, accepted = [], {}
@@ -156,7 +169,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{i} of {len(clips)}  {row['clip_id']}  {row['source']} {row['status']}  success {row['success']}  "
               f"vs manual {'-' if vm is None else f'{vm:.1f} cm'}  {row['time_s']:.1f} s", flush=True)
     spreads = {g: game_spread(Hs) for g, Hs in accepted.items()}
-    eval_dir = out_dir / "eval" / "tracknet"
     write_csv(rows, eval_dir / "metrics.csv")
     s = write_summary(rows, spreads, cfg, eval_dir / "summary.md")
     print(f"metrics and summary written to {s.parent}")

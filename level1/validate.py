@@ -143,6 +143,6 @@ def passes_gates(validation: dict[str, Any], cfg: dict[str, Any]) -> bool:
     return asp is None or asp <= float(v["max_aspect_pct"])
 
 
-# A result counts as a success when the automatic fit was accepted and it passes all gates
+# A result counts as a success when the automatic fit was accepted with full confidence and it passes all gates
 def is_success(result: Any, cfg: dict[str, Any]) -> bool:
-    return result.source == "auto" and result.status != "auto_failed" and passes_gates(result.validation or {}, cfg)
+    return result.source == "auto" and result.status == "ok" and passes_gates(result.validation or {}, cfg)

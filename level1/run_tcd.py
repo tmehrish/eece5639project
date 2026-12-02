@@ -14,7 +14,7 @@ import numpy as np
 
 from .config import get, load_config, resolve_path
 from .court_model import FAR_KEYPOINTS, KEYPOINTS, NEAR_KEYPOINTS, CourtModel
-from .report import md_table, pct, stats_row, write_csv
+from .report import md_table, pct, read_rows, stats_row, write_csv
 from .run import process_image
 from .validate import is_success, keypoint_errors
 
@@ -73,20 +73,25 @@ def write_summary(rows: list[dict[str, Any]], split: str, path: Path) -> Path:
     n = len(rows)
     acc = [r for r in rows if r["status"] in ("ok", "low_confidence")]
     ok = [r for r in rows if r["success"]]
+    conf = [r for r in rows if r["status"] == "ok"]
     allk = pooled(acc, range(1, 15))
+    okk = pooled(conf, range(1, 15))
+    under5 = [r["kp_mean_px"] < 5 for r in conf if r["kp_mean_px"] is not None]
     par = [a for r in acc for a in (r["parallel_baselines_deg"], r["parallel_sidelines_deg"]) if a is not None]
     L = [f"# Level 1 TCD evaluation on the {split} split\n"]
     L.append(f"Images {n}  status " + "  ".join(f"{k} {v}" for k, v in sorted(Counter(r['status'] for r in rows).items())) + "\n")
     L.append("## Targets\n")
     L.append(md_table(["requirement", "measured", "target", "goal"], [
         ["mean keypoint error px on accepted images", float(np.mean(allk)) if allk else None, "5", "3"],
+        ["mean keypoint error px on images with status ok", float(np.mean(okk)) if okk else None, "5", "3"],
         ["success rate", pct(len(ok), n), "85%", "95%"],
         ["median parallelism deg", float(np.median(par)) if par else None, "0.5", "0.25"],
     ]) + "\n")
+    L.append(f"Images with status ok whose mean keypoint error is under 5 px {pct(sum(under5), len(under5))}\n")
     L.append("## Keypoint error in px on accepted images\n")
     L.append("Errors use visible labels only and model keypoints sit on line centerlines\n")
     L.append("The outer edge row uses the nominal outer edge corners instead and shows the systematic offset of half a line width\n")
-    rws = [stats_row("all", allk), stats_row("near court", pooled(acc, NEAR_KEYPOINTS)),
+    rws = [stats_row("all", allk), stats_row("all with status ok", okk), stats_row("near court", pooled(acc, NEAR_KEYPOINTS)),
            stats_row("far court", pooled(acc, FAR_KEYPOINTS)),
            stats_row("per image mean", (r["kp_mean_px"] for r in acc)),
            stats_row("per image mean with outer edge model", (r["kp_edge_mean_px"] for r in acc))]
@@ -115,9 +120,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--split", default="val", choices=("train", "val"))
     ap.add_argument("--limit", type=int, default=None, help="only the first N images")
     ap.add_argument("--workers", type=int, default=6)
+    ap.add_argument("--summary-only", action="store_true", help="rebuild the summary from the saved metrics without running")
     ap.add_argument("--config", default=None)
     args = ap.parse_args(argv)
     cfg = load_config(args.config)
+    eval_dir = resolve_path(cfg, "outputs_dir") / "eval" / "tcd"
+    if args.summary_only:
+        s = write_summary(read_rows(eval_dir / f"metrics_{args.split}.csv"), args.split, eval_dir / f"summary_{args.split}.md")
+        print(f"summary written to {s}")
+        return 0
     items = json.loads((resolve_path(cfg, "tcd_root") / f"data_{args.split}.json").read_text())
     items = items[: args.limit] if args.limit else items
     rows = []
@@ -127,7 +138,6 @@ def main(argv: list[str] | None = None) -> int:
             rows.append(row)
             if i % 100 == 0 or i == len(items):
                 print(f"{i} of {len(items)}  {time.perf_counter() - t0:.0f} s", flush=True)
-    eval_dir = resolve_path(cfg, "outputs_dir") / "eval" / "tcd"
     write_csv(rows, eval_dir / f"metrics_{args.split}.csv")
     s = write_summary(rows, args.split, eval_dir / f"summary_{args.split}.md")
     print(f"metrics and summary written to {s.parent}")
