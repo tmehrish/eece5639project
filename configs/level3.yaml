@@ -1,0 +1,12 @@
+# Stage 2 velocity-change baseline. Tune on development data only.
+baseline:
+  window: 4
+  max_gap_frames: 2
+  min_speed_px_s: 15.0
+  min_turn_deg: 25.0
+  min_velocity_change_px_s: 40.0
+  noise_multiplier: 4.0
+  min_event_spacing_frames: 5
+  min_detected_fraction: 0.6
+evaluation:
+  tolerance_frames: 2.0
