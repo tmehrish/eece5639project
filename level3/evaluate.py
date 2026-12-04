@@ -127,3 +127,43 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "mean_timing_error_frames": _mean(frame_errors),
         "mean_timing_error_sec": _mean(time_errors),
     }
+
+
+def compare_methods(results_by_method: dict[str, list[BounceResult]],
+                    references: list[BounceReference], tolerance_frames: float = 2.0) -> dict[str, Any]:
+    """Compare full-event metrics and timing on identical matched reference identities."""
+    if len(results_by_method) < 2:
+        raise ValueError("comparison requires at least two methods")
+    truth = {reference.clip_id: reference for reference in references}
+    if len(truth) != len(references):
+        raise ValueError("duplicate reference clip_id in comparison")
+    summaries, errors = {}, {}
+    for name, results in results_by_method.items():
+        by_clip = {result.clip_id: result for result in results}
+        if len(by_clip) != len(results) or by_clip.keys() != truth.keys():
+            raise ValueError(f"{name}: comparison requires the same unique clips and references")
+        rows, event_errors = [], {}
+        for clip_id, reference in truth.items():
+            result = by_clip[clip_id]
+            rows.append(evaluate_result(result, reference, tolerance_frames))
+            for predicted, actual in match_events(result.events, reference.events, tolerance_frames):
+                event, target = result.events[predicted], reference.events[actual]
+                event_errors[(clip_id, actual)] = (abs(event.frame - target.frame),
+                                                  abs(event.t_sec - target.t_sec))
+        summaries[name] = summarize(rows)
+        errors[name] = event_errors
+    common = set.intersection(*(set(values) for values in errors.values()))
+    return {
+        "n_clips": len(references),
+        "n_reference_events": sum(len(reference.events) for reference in references),
+        "methods": summaries,
+        "n_common_matched_events": len(common),
+        "common_matched_timing": {
+            name: {
+                "mean_error_frames": _mean([values[key][0] for key in sorted(common)]),
+                "mean_error_sec": _mean([values[key][1] for key in sorted(common)]),
+            }
+            for name, values in errors.items()
+        },
+        "timing_scope": "intersection of matched reference-event identities; full metrics retain every clip",
+    }

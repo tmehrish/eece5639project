@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from level3.evaluate import evaluate_result, match_events, summarize
+from level3.evaluate import compare_methods, evaluate_result, match_events, summarize
 from level3.io_schema import BounceEvent, BounceReference, BounceResult, ReferenceEvent
 
 
@@ -258,3 +258,35 @@ def test_empty_summary_preserves_counts_and_undefined_metrics():
         "mean_timing_error_frames": None,
         "mean_timing_error_sec": None,
     }
+
+
+def test_comparison_keeps_missed_events_and_pairs_only_common_identities():
+    reference = _reference([10.25, 20.9])
+    baseline, piecewise = _result([10, 20]), _result([10.2])
+    report = compare_methods({"baseline": [baseline], "piecewise": [piecewise]}, [reference])
+    assert report["n_reference_events"] == 2
+    assert report["methods"]["baseline"]["tp"] == 2
+    assert report["methods"]["piecewise"]["fn"] == 1
+    assert report["n_common_matched_events"] == 1
+    assert report["common_matched_timing"]["baseline"]["mean_error_frames"] == pytest.approx(0.25)
+    assert report["common_matched_timing"]["piecewise"]["mean_error_frames"] == pytest.approx(0.05)
+
+
+def test_unknown_method_does_not_disappear_from_comparison():
+    report = compare_methods({"baseline": [_result([10])], "piecewise": [_result([], status="unknown")]},
+                             [_reference([10])])
+    assert report["methods"]["piecewise"]["fn"] == 1
+    assert report["methods"]["piecewise"]["prediction_coverage"] == 0
+    assert report["n_common_matched_events"] == 0
+    assert report["common_matched_timing"]["baseline"]["mean_error_frames"] is None
+    assert report["common_matched_timing"]["piecewise"]["mean_error_frames"] is None
+
+
+def test_comparison_rejects_unfair_or_duplicated_clip_sets():
+    reference, result = _reference([10]), _result([10])
+    with pytest.raises(ValueError, match="same unique clips"):
+        compare_methods({"baseline": [result], "piecewise": []}, [reference])
+    with pytest.raises(ValueError, match="same unique clips"):
+        compare_methods({"baseline": [result, result], "piecewise": [result]}, [reference])
+    with pytest.raises(ValueError, match="duplicate reference"):
+        compare_methods({"baseline": [result], "piecewise": [result]}, [reference, reference])

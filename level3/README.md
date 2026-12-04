@@ -1,9 +1,9 @@
-# Level 3, stages 0–2: bounce-event baseline (Shihua)
+# Level 3: baseline and robust trajectory-event fitting (Shihua)
 
-This module adds input/reference preparation, an image-space velocity-change baseline,
-and event evaluation. It reuses Level 2 CSVs and existing camera/ball physics without
-changing Level 1 or Level 2. It does **not** implement sub-frame trajectory fitting,
-ground-contact correction, homography-based bounce placement, or in/out calls.
+This module provides separate trajectory/reference preparation, a velocity-change
+baseline, robust continuous piecewise fitting, and event evaluation. It reuses Level 2
+CSVs without changing Level 1 or Level 2. It does **not** implement ground-contact
+correction, homography-based bounce placement, or in/out calls.
 
 Run commands from the repository root on `shihua/level3-bounce` in the personal fork.
 
@@ -97,7 +97,129 @@ Long missing intervals and track switches split observations; predicted position
 not count as measurements. Short allowed gaps retain their original timestamps.
 Prediction finishes before evaluation opens the reference file.
 
-## Baseline and output contract
+## Stage 3: continuous piecewise fitting
+
+Choose `--method baseline`, `--method piecewise`, or `--method both`. The default remains
+the original baseline. `both` runs both models on exactly the selected inputs before
+opening their references, writes `baseline/` and `piecewise/` result directories, and
+adds `comparison.json`.
+
+The new method scans overlapping observation windows independently of the baseline
+angle gate. It compares a smooth 2D quadratic (six parameters) with two quadratics
+sharing one image position at one fitted event time (eleven parameters). Derivatives
+may change at that time. It does not intersect two independently fitted curves.
+These image-space quadratics are local approximations under perspective, not exact
+3D ballistic recovery or proof of ground contact.
+
+Both models use actual timestamps, normalized time, the same `sigma_px`, and SciPy
+`least_squares(loss="soft_l1")` with analytic Jacobians. Conditional linear fits seed
+bounded event-time optimization. Model selection uses:
+
+```text
+penalized_gain = smooth_loss - piecewise_loss - penalty_per_parameter * (11 - 6)
+```
+
+Losses sum soft-L1 residual penalties normalized by the same pixel noise scale.
+This is an empirical complexity-penalized criterion, not a p-value or probability.
+A lower split residual alone is insufficient. Acceptance also checks convergence,
+two-sided inlier support, outlier fraction, a fitted velocity impulse, and event-time
+stability under actual refits with trimmed support windows. No fit crosses an
+unsupported observation gap or track switch. `fit` settings live in `configs/level3.yaml`;
+freeze them before opening held-out evaluation results.
+Overlapping accepted candidates are ranked by fitted robust residual per remaining
+degree of freedom before temporal suppression. Raw loss reductions from different
+support windows are not directly comparable and must not decide event location.
+
+Fitted seconds are mapped to fractional frames through the original full time/frame
+timeline, not `time * fps` or a compressed list of detections. The fitted image position
+is a ball-center/event estimate, **not** a ground-plane contact point. Each fit diagnostic
+records both losses, penalized gain, per-coordinate pixel RMSE, support counts, fitted
+velocities, support interval, measured stability span in frames, and acceptance/rejection
+reason. Stability is support sensitivity, not a calibrated confidence interval.
+
+### Varied synthetic stress cases
+
+```bash
+python -m level3.benchmark --output outputs/level3/stress-data
+python -m level3.run --manifest outputs/level3/stress-data/manifest.json \
+  --split dev --method both --evaluate --output outputs/level3/stress-dev
+```
+
+Each independent scene family varies camera, fractional contact phase, velocity, and
+restitution. All six cases stay in one split: clean/noisy/dropout-plus-outlier bounces,
+a long-occluded positive, a smooth apex negative, and an above-ground racket-hit negative.
+The ball-center simulation meets the court at minus the ball radius without ground
+clamping. No rendered images or learned detections are involved. The same scene's
+corruptions are related samples, not independent evidence. `--scenes-per-split N` grows
+the dataset; use small inputs for development checks.
+
+After development, evaluate once without retuning:
+
+```bash
+python -m level3.run --manifest outputs/level3/stress-data/manifest.json \
+  --split eval --method both --evaluate --output outputs/level3/stress-eval
+```
+
+### Public real annotation-only comparison
+
+The public derived annotation CSVs are available at a pinned repository revision.
+Download them separately into ignored local outputs; no third-party labels are
+committed to this repository:
+
+```bash
+mkdir -p outputs/level3/public-inputs
+curl -fL https://raw.githubusercontent.com/tan1199/TrackNet/829c69c22b1ae6163fd8f0463bbffaa6112284f5/labels_train.csv \
+  -o outputs/level3/public-inputs/labels_train.csv
+curl -fL https://raw.githubusercontent.com/tan1199/TrackNet/829c69c22b1ae6163fd8f0463bbffaa6112284f5/labels_val.csv \
+  -o outputs/level3/public-inputs/labels_val.csv
+python -m level3.benchmark --public-labels-dir outputs/level3/public-inputs \
+  --split dev --limit 1 --output outputs/level3/public-dev-data
+python -m level3.run --manifest outputs/level3/public-dev-data/manifest.json \
+  --method both --evaluate --output outputs/level3/public-dev-results
+```
+
+Use `--split eval` and fresh output directories for held-out annotations. The importer
+merges both shuffled upstream CSVs **before** applying actual match splits from
+`configs/splits.yaml`. It sorts eligible original clip IDs before `--limit`; it never
+requires a positive event or selects by detector success. Incomplete-status clips are
+excluded with per-clip reasons and counts in metadata and CLI output. Results therefore
+describe only this complete-annotation subset, not all matches.
+
+The public generator omits original frames 0 and 1. The adapter retains only a complete
+contiguous observed suffix, rebases frame/time, records its original offset and paths,
+and rejects gaps/conflicts rather than making runtime dummy images or labels. Coordinates
+are the generator's original 1280x720 pixels; `path1` and `gt_path` identify the annotated
+frame. Metadata records source hashes, coordinate evidence, exclusions, and limitations.
+These are known labeled positions, **not** actual tracker outputs. Frame-level event
+labels cannot establish physical subframe accuracy; the simulation is the timing oracle.
+The [public bounce trainer](https://github.com/yastrebksv/TrackNet/blob/main/bounce_train.py)
+also uses `status == 2`, but this is not independent physical-contact verification.
+
+### Fair comparison and code locations
+
+Every method's full metrics retain unknown positives as false negatives and report
+coverage/negative-clip false alarms. `comparison.json` additionally measures timing on
+the intersection of matched **reference-event identities**, so a method cannot appear
+more precise just by missing harder events. Inspect both full F1/coverage and paired
+timing; neither method is promised to win. Above-ground hits can remain false positives
+because trajectory discontinuity alone cannot certify a ground bounce.
+
+| File | Responsibility |
+| --- | --- |
+| `level3/fit.py` | Joint robust fitting, model selection, stability and fractional timing |
+| `level3/config.py`, `configs/level3.yaml` | Support, loss, penalty and stability settings |
+| `level3/run.py` | Baseline/piecewise selection and identical-input comparison |
+| `level3/io_schema.py` | Fractional events and finite, measured fit diagnostics |
+| `level3/evaluate.py` | One-to-one event scoring and common-event timing comparison |
+| `level3/benchmark.py` | Group-isolated stress data and real public annotation preparation |
+| `tests/test_level3_fit.py` | Numerical, noise, gap, no-event and unstable-fit regressions |
+
+Prediction results now use schema **2.0** for fit diagnostics. Regenerate old 1.0
+prediction JSON with the current runner; old prediction files are rejected explicitly.
+Manifest and reference files remain **1.0**, so prepared inputs do not need migration.
+
+
+## Baseline and shared output contract
 
 `configs/level3.yaml` controls two-sided support, gap handling, speed, direction-change,
 localized velocity-impulse and noise thresholds. Local median velocities provide a
@@ -111,13 +233,13 @@ it is a baseline for subsequent fitting/geometry, not a finished line caller.
 Each `<clip_id>.json` contains source, method, FPS/frame count, detected count,
 evaluated-frame bounding range, config hash, code commit, and one of:
 
-- `bounce_detected`: one or more supported candidate events, each with observed frame,
-  timestamp, image position, velocity-change magnitude, and turn angle. Stage 2 uses
-  observed frames, not sub-frame timing or ground-plane positions.
+- `bounce_detected`: one or more supported candidate events with frame, timestamp,
+  image position, velocity-change magnitude, and turn angle. Baseline frames are observed;
+  piecewise frames/times and image positions are model estimates, never ground positions.
 - `no_bounce`: no supported event in the observed, two-sided evaluable portion. This is
-  a baseline decision, not a guarantee about unobserved video or physical contact.
-- `unknown`: too few measurements, low coverage, a discontinuity without a detected
-  event, or a sharp edge event lacking two-sided support. `reason` explains why.
+  a method decision, not a guarantee about unobserved video or physical contact.
+- `unknown`: too few measurements, low coverage, unsupported gaps or edges, optimization
+  failure, or an unsupported/unstable fit. `reason` explains why.
 
 With references, `metrics.csv` records per-clip event metrics and `summary.json` pools
 counts and matched timing errors. Event matching is one-to-one within an inclusive
@@ -145,11 +267,10 @@ checks clip ID, FPS, frame count, and manifest/reference group and split agreeme
 ## Scoped checks
 
 ```bash
-python -m pytest -q tests/test_level3_bounce.py tests/test_level3_data.py \
-  tests/test_level3_evaluate.py tests/test_level3_run.py \
+python -m pytest -q tests/test_level3_*.py \
   tests/test_level2_io_schema.py tests/test_level2_dataset.py
 ```
 
-The examples and tests verify stage 0–2 behavior only; no real-data accuracy claim is
-made without running the held-out public footage. Later work is the separate formal
-bounce model, tracker robustness, contact geometry, and uncertainty-aware line calls.
+These checks validate the stated trajectory interfaces and synthetic numerical cases,
+not full real-video line-calling accuracy. Subsequent work remains real tracker
+robustness, contact geometry, and uncertainty-aware line calls.
