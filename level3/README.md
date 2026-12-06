@@ -1,9 +1,10 @@
-# Level 3: trajectory-event fitting and paired tracking evaluation (Shihua)
+# Level 3: event fitting, paired evaluation and conditional court placement (Shihua)
 
-This module provides separate trajectory/reference preparation, a velocity-change
-baseline, robust continuous piecewise fitting, and paired actual-tracker evaluation.
-It reuses Level 2 inference without changing Level 1 or Level 2. It does **not**
-implement ground-contact correction, homography-based placement, or in/out calls.
+This module provides trajectory/reference preparation, a velocity-change baseline,
+robust continuous piecewise fitting, paired actual-tracker evaluation, and conditional
+court projection using measured ball size. It reuses Level 1/2 without changing their
+algorithms. It does **not** certify physical ground contact, combined position
+uncertainty, or final in/out decisions.
 
 Run commands from the repository root on `shihua/level3-bounce` in the personal fork.
 
@@ -425,3 +426,114 @@ No overlay makes an in/out or certified physical-contact call.
 | `level3/diagnostics.py` | Tracking-quality evidence and conservative event-error associations |
 | `level3/overlay.py` | Media-aligned observation/event video with decoded-output validation |
 | `tests/test_level3_{integration,track_input,stage4,diagnostics,overlay}.py` | Alignment, inference, evaluation and video regressions |
+
+
+## Stage 5: conditional ball-bottom placement and court uncertainty
+
+`python -m level3.placement` consumes an existing schema 2.0 event result and a matching
+Level 1 JSON with its relative uncertainty sidecar. It uses the existing `load_level1`,
+`image_to_court`, and `position_sigma_cm` APIs. It does not rerun court detection,
+change tracking, manufacture event candidates, or treat a ball center as a ground point.
+
+For example, consume a real Stage 4 prediction and the Stage 4 handoff bundle:
+
+```bash
+python -m level3.placement \
+  --events outputs/level3/step3-check.JE5zrH/with-prior-evaluation/predictions/tracker_piecewise/game1_Clip11.json \
+  --court-result outputs/level3/step4-check.gWiNjt/handoff-bundle/game1_Clip11.json \
+  --output outputs/level3/placement-dev
+```
+
+These cached paths are local examples, not committed data. An input event decision of
+`unknown / track_discontinuity` remains unknown; the geometry stage cannot create a
+bounce to fill the gap. A `no_bounce` event decision becomes `no_candidates`, not a
+certificate of no physical court contact.
+
+### Required ball-size evidence
+
+The existing tracker CSV supplies centers, not verified outlines. To project a supported
+candidate, additionally pass `--measurements /path/to/ball-boxes.json`. Boxes must come
+from explicit manual measurements or segmentation, with a declared source/domain and
+quality. Do not derive radius from foreground area, silently choose a fixed pixel offset,
+or label motion-blurred/occluded boxes as clear.
+
+The following is a **synthetic format example**, not annotations of the real clip:
+
+```json
+{
+  "schema_version": "1.0",
+  "clip_id": "example_clip",
+  "fps": 30.0,
+  "n_frames": 20,
+  "image_size": [192, 128],
+  "frame_space": "prediction",
+  "source": "synthetic_ground_truth",
+  "domain": "synthetic_render",
+  "observations": [
+    {"frame": 8, "t_sec": 0.266666667, "bbox_xyxy": [76, 66, 84, 74], "track_id": 0, "quality": "clear"},
+    {"frame": 9, "t_sec": 0.3, "bbox_xyxy": [80, 68, 88, 76], "track_id": 0, "quality": "clear"}
+  ]
+}
+```
+
+`bbox_xyxy` contains pixel-center extrema `[left, top, right, bottom]`, not width/height.
+Sources are `manual`, `segmentation`, or `synthetic_ground_truth`; domains are
+`real_video` or `synthetic_render`. Synthetic truth cannot claim real-video origin.
+Qualities are `clear`, `blurred`, `occluded`, or `uncertain`. Only clear, unclipped
+measurements can support a projection.
+
+IDs, FPS, frame count and image dimensions must match the event/calibration inputs.
+Measurements use the **prediction timeline**, not raw-image filename indices. In a
+Stage 4 run aligned to original frames 2–129, prediction frame 37 corresponds to
+original frame 39. Apply the recorded alignment when preparing measurements; the
+placement stage never guesses an offset or replaces actual seconds with `frame/fps`.
+
+At an exact measured frame, the vertical half-height is taken from its measured box.
+A fractional event requires same-ID adjacent measurements bracketing its frame and
+timestamp. The radius is interpolated using actual seconds, then added to the fitted
+candidate center's vertical coordinate. This estimates the bottom at the candidate
+time; it does not map the bottom of a nearest frame that may still be airborne.
+Clock inconsistency, center disagreement, clipping, poor quality, missing support,
+gaps or ID changes produce explicit unknown reasons.
+
+### Calibration and uncertainty safeguards
+
+Automatic geometry requires `status=ok`; a status flag is not independent proof of a
+correct fit. Known incorrect fits must be rejected through `--reject-auto-reason TEXT`
+or the equivalent receiver argument. In particular, the Level 1 author identified
+`game5_Clip4` as incorrect despite `ok`; keep its rejection explicit in the experiment
+record rather than silently deleting it or hardcoding a special correction.
+
+`--manual-court-result` can supply a separately paired manual result when automatic
+geometry is unusable. A manual H stored on an automatic result cannot reuse that
+automatic result's uncertainty map. Missing, singular, inconsistent, untrusted or
+unpaired geometry stays unknown.
+
+The receiver checks map coverage **before** calling `position_sigma_cm`: upstream
+clamps out-of-grid coordinates, so a finite return value alone is not sufficient.
+Court positions are meters; `geometry_sigma_perp_cm` and `geometry_band_2sigma_cm`
+are centimeters. The latter is twice the geometry-only nearest-boundary perpendicular
+sigma, not a calibrated 95% interval or the combined ball/contact uncertainty.
+An estimated bottom is still conditional on the event being a real contact, and finite
+pixel resolution, blur, deformation and the viewing angle remain limitations.
+
+### Independent ground-reference checks and outputs
+
+Optionally pass `--ground-references /path/to/ground-points.json`. Its schema 1.0 object
+contains `clip_id`, `image_size`, and a nonempty `points` list; each point has `id`,
+`image_xy_px` and independently known `court_xy_m`. Additional annotation metadata is
+retained in the report. Do not generate the reference image pixels by projecting the
+same H being checked. For visible painted-line centers, use the model's centerline
+coordinates, not the outer-edge coordinates used for rule boundaries.
+
+The fresh output directory contains `placements.json` and, when references are supplied,
+`ground-check.json`. Each original event keeps its frame/time/index and becomes
+`projected_candidate` or `unknown`. Counts retain unprojectable events. Reports separate
+contact evidence from plane projection and identify calibration/measurement provenance.
+Ground-reference errors are reported in centimeters, not presented as a physical
+centimeter-accuracy certificate. No output makes an in/out call.
+
+```bash
+python -m pytest -q tests/test_level3_court.py tests/test_level3_contact.py \
+  tests/test_level3_placement.py
+```
