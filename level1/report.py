@@ -35,6 +35,15 @@ def md_table(headers: list[str], rows: list[list[Any]], digits: int = 2) -> str:
     return "\n".join(out)
 
 
+# Plain text table with columns padded to line up
+def text_table(headers: list[str], rows: list[list[Any]], digits: int = 2) -> str:
+    cells = [headers] + [[fmt(c, digits) for c in r] for r in rows]
+    w = [max(len(r[i]) for r in cells) for i in range(len(headers))]
+    lines = ["  ".join(c.ljust(w[i]) for i, c in enumerate(r)).rstrip() for r in cells]
+    lines.insert(1, "  ".join("-" * x for x in w))
+    return "\n".join(lines)
+
+
 # Table row of describe stats for one named group
 def stats_row(name: str, values: Iterable[float | None]) -> list[Any]:
     d = describe(values)
