@@ -16,6 +16,7 @@ from .data import load_manifest
 from .evaluate import compare_methods, evaluate_result, summarize
 from .fit import detect_bounces_piecewise
 from .io_schema import BounceReference
+from .output import output_directory
 
 
 def _save_metrics(output: Path, rows: list[dict]) -> dict:
@@ -66,46 +67,47 @@ def main(argv: list[str] | None = None) -> int:
     rows = {method: [] for method in methods}
     results = {method: [] for method in methods}
     references = []
-    for track_path, reference_path, case in jobs:
-        track = load_ball_track(track_path)
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", track.clip_id):
-            raise ValueError("clip_id must be a safe simple filename")
-        if case is not None and track.clip_id != case.clip_id:
-            raise ValueError(f"manifest clip_id {case.clip_id} does not match track {track.clip_id}")
-        # Finish every requested prediction before opening this clip's event answers.
-        predicted = {
-            method: (detect_bounces(track, settings.baseline) if method == "baseline"
-                     else detect_bounces_piecewise(track, settings.fit))
-            for method in methods
-        }
-        reference = None
-        if reference_path is not None:
-            reference = BounceReference.load(reference_path)
-            if case is not None and (reference.group_id != case.group_id or reference.split != case.split):
-                raise ValueError("reference group/split does not match manifest")
-            references.append(reference)
-        for method, result in predicted.items():
-            result.config_hash, result.git_commit = digest, revision
-            if reference is not None:
-                rows[method].append(evaluate_result(result, reference, settings.tolerance_frames))
-            results[method].append(result)
-            output = args.output / method if len(methods) > 1 else args.output
-            result.save(output / f"{track.clip_id}.json")
-            event_frames = ",".join(f"{e.frame:.4f}" for e in result.events) or "-"
-            print(f"[{method}] {result.clip_id}: {result.status}; raw={result.n_detected}/{result.n_frames}; "
-                  f"candidate_frames={event_frames}; source={result.source}"
-                  + (f"; reason={result.reason}" if result.reason else ""))
-    for method, method_rows in rows.items():
-        if method_rows:
-            output = args.output / method if len(methods) > 1 else args.output
-            summary = _save_metrics(output, method_rows)
-            print(f"[{method}] Event evaluation: " + json.dumps(summary, allow_nan=False))
-    if len(methods) > 1 and references:
-        comparison = compare_methods(results, references, settings.tolerance_frames)
-        with open(args.output / "comparison.json", "w") as f:
-            json.dump(comparison, f, indent=2, allow_nan=False)
-            f.write("\n")
-        print("Common matched-event timing: " + json.dumps(comparison["common_matched_timing"], allow_nan=False))
+    with output_directory(args.output) as staging:
+        for track_path, reference_path, case in jobs:
+            track = load_ball_track(track_path)
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", track.clip_id):
+                raise ValueError("clip_id must be a safe simple filename")
+            if case is not None and track.clip_id != case.clip_id:
+                raise ValueError(f"manifest clip_id {case.clip_id} does not match track {track.clip_id}")
+            # Finish every requested prediction before opening this clip's event answers.
+            predicted = {
+                method: (detect_bounces(track, settings.baseline) if method == "baseline"
+                         else detect_bounces_piecewise(track, settings.fit))
+                for method in methods
+            }
+            reference = None
+            if reference_path is not None:
+                reference = BounceReference.load(reference_path)
+                if case is not None and (reference.group_id != case.group_id or reference.split != case.split):
+                    raise ValueError("reference group/split does not match manifest")
+                references.append(reference)
+            for method, result in predicted.items():
+                result.config_hash, result.git_commit = digest, revision
+                if reference is not None:
+                    rows[method].append(evaluate_result(result, reference, settings.tolerance_frames))
+                results[method].append(result)
+                output = staging / method if len(methods) > 1 else staging
+                result.save(output / f"{track.clip_id}.json")
+                event_frames = ",".join(f"{e.frame:.4f}" for e in result.events) or "-"
+                print(f"[{method}] {result.clip_id}: {result.status}; raw={result.n_detected}/{result.n_frames}; "
+                      f"candidate_frames={event_frames}; source={result.source}"
+                      + (f"; reason={result.reason}" if result.reason else ""))
+        for method, method_rows in rows.items():
+            if method_rows:
+                output = staging / method if len(methods) > 1 else staging
+                summary = _save_metrics(output, method_rows)
+                print(f"[{method}] Event evaluation: " + json.dumps(summary, allow_nan=False))
+        if len(methods) > 1 and references:
+            comparison = compare_methods(results, references, settings.tolerance_frames)
+            with open(staging / "comparison.json", "w") as f:
+                json.dump(comparison, f, indent=2, allow_nan=False)
+                f.write("\n")
+            print("Common matched-event timing: " + json.dumps(comparison["common_matched_timing"], allow_nan=False))
     print(f"Results: {args.output.resolve()}")
     return 0
 

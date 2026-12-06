@@ -19,6 +19,8 @@ from level2.court_prior import prior_from_result
 from level2.detect import BallDetector
 from level2.tracker import track_candidates
 
+from .output import output_directory
+
 
 @dataclass(frozen=True)
 class TrackerArtifact:
@@ -43,7 +45,7 @@ def track_frame_directory(frames_dir: str | Path, output: str | Path, *, clip_id
     """
     import json
 
-    frames_dir, output = Path(frames_dir).resolve(), Path(output)
+    frames_dir, output = Path(frames_dir).resolve(), Path(output).resolve()
     if output.exists() and (not output.is_dir() or any(output.iterdir())):
         raise FileExistsError(f"refusing to overwrite tracker output {output}")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", clip_id):
@@ -89,51 +91,58 @@ def track_frame_directory(frames_dir: str | Path, output: str | Path, *, clip_id
 
     cfg = load_config(config_path)
     cfg["fps"] = float(fps)
+    if cfg.get("court_prior") is None:
+        cfg["court_prior"] = {}
     cfg["court_prior"]["use"] = court_path is not None
     prior = None
     if court_path is not None:
         court = load_level1(court_path)
         if court.clip_id != clip_id or tuple(court.image_size) != image_size:
             raise ValueError("court prior clip or image size does not match source media")
-        prior = prior_from_result(court, cfg)
+        try:
+            prior = prior_from_result(court, cfg)
+        except KeyError as exc:
+            raise ValueError(f"explicitly requested court prior configuration is missing {exc.args[0]!r}") from exc
         if prior is None:
             raise ValueError("explicitly requested court prior is unusable")
-    background = None
-    selected_background = []
-    if cfg["detector"]["method"] == "median":
-        # Identical evenly sampled median as Level2, without buffering every frame.
-        selected_background = sample_evenly(paths, int(cfg["detector"]["bg_num_frames"]))
-        background, _, _ = median_background([read_frame(path) for path in selected_background], float("inf"))
-    candidates = BallDetector(cfg, prior).detect_clip(frames, background)
-    if len(candidates) != len(paths):
-        raise RuntimeError("detector output does not cover every source frame")
-    revision, digest = git_commit(), config_hash(cfg)
-    track = track_candidates(candidates, clip_id, cfg, court_prior=prior is not None,
-                             config_hash=digest, git_commit=revision)
-    if track.source != "tracker":
-        raise RuntimeError("Level 2 did not produce a tracker-source trajectory")
-    files = [{"name": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
-             for path in paths]
-    provenance = {
-        "schema_version": "1.0", "clip_id": clip_id, "domain": domain,
-        "source": "tracker", "frames_dir": str(frames_dir),
-        "media_start_frame": media_start_frame, "frame_anchor_source": anchor_source,
-        "n_frames": len(paths), "fps": float(fps), "image_size": image_size,
-        "config_hash": digest, "git_commit": revision, "effective_level2_config": cfg,
-        "court_prior": prior is not None,
-        "court_result": str(Path(court_path).resolve()) if court_path is not None else None,
-        "background_samples": [path.name for path in selected_background],
-        "level2_sources": {
-            "detect.py": hashlib.sha256(Path(detector_module.__file__).read_bytes()).hexdigest(),
-            "tracker.py": hashlib.sha256(Path(tracker_module.__file__).read_bytes()).hexdigest(),
-        },
-        "input_files": files,
-        "inference_inputs": "decoded BGR images, FPS, frozen tracker configuration and optional court prior; no ball/event labels",
-        "domain_note": "Input domain is declared by the media provider; source=tracker alone does not prove real-video origin.",
-    }
-    output.mkdir(parents=True, exist_ok=True)
-    track_path = track.save(output / f"{clip_id}.csv")
+    with output_directory(output) as staging:
+        background = None
+        selected_background = []
+        if cfg["detector"]["method"] == "median":
+            # Identical evenly sampled median as Level2, without buffering every frame.
+            selected_background = sample_evenly(paths, int(cfg["detector"]["bg_num_frames"]))
+            background, _, _ = median_background([read_frame(path) for path in selected_background], float("inf"))
+        candidates = BallDetector(cfg, prior).detect_clip(frames, background)
+        if len(candidates) != len(paths):
+            raise RuntimeError("detector output does not cover every source frame")
+        revision, digest = git_commit(), config_hash(cfg)
+        track = track_candidates(candidates, clip_id, cfg, court_prior=prior is not None,
+                                 config_hash=digest, git_commit=revision)
+        if track.source != "tracker":
+            raise RuntimeError("Level 2 did not produce a tracker-source trajectory")
+        files = [{"name": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+                 for path in paths]
+        provenance = {
+            "schema_version": "1.0", "clip_id": clip_id, "domain": domain,
+            "source": "tracker", "frames_dir": str(frames_dir),
+            "media_start_frame": media_start_frame, "frame_anchor_source": anchor_source,
+            "n_frames": len(paths), "fps": float(fps), "image_size": image_size,
+            "config_hash": digest, "git_commit": revision, "effective_level2_config": cfg,
+            "court_prior": prior is not None,
+            "court_result": str(Path(court_path).resolve()) if court_path is not None else None,
+            "background_samples": [path.name for path in selected_background],
+            "level2_sources": {
+                "detect.py": hashlib.sha256(Path(detector_module.__file__).read_bytes()).hexdigest(),
+                "tracker.py": hashlib.sha256(Path(tracker_module.__file__).read_bytes()).hexdigest(),
+            },
+            "input_files": files,
+            "inference_inputs": "decoded BGR images, FPS, frozen tracker configuration and optional court prior; no ball/event labels",
+            "domain_note": "Input domain is declared by the media provider; source=tracker alone does not prove real-video origin.",
+        }
+        track.save(staging / f"{clip_id}.csv")
+        (staging / "provenance.json").write_text(
+            json.dumps(provenance, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    track_path = output / f"{clip_id}.csv"
     provenance_path = output / "provenance.json"
-    provenance_path.write_text(json.dumps(provenance, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     return TrackerArtifact(track_path, provenance_path, frames_dir, media_start_frame,
                            image_size, float(fps), len(paths))

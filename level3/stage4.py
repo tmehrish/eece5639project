@@ -18,6 +18,7 @@ from .fit import detect_bounces_piecewise
 from .integration import PairCase, align_pair, load_pair_manifest, save_pair_manifest
 from .io_schema import BounceReference
 from .overlay import write_pair_overlay
+from .output import output_directory
 from .track_input import track_frame_directory
 
 CONDITIONS = ("reference_baseline", "reference_piecewise", "tracker_baseline", "tracker_piecewise")
@@ -70,57 +71,58 @@ def _origin(metadata: dict, clip_id: str, explicit: int | None) -> tuple[int, di
 
 def _capture(args) -> int:
     _fresh(args.output)
-    cases = _select(load_manifest(args.oracle_manifest), args.split, args.clip_id, args.limit)
-    metadata_path = args.oracle_manifest.parent / "metadata.json"
-    metadata = json.loads(metadata_path.read_text()) if metadata_path.exists() else {}
-    paired = []
-    for case in cases:
-        if case.reference is None:
-            raise ValueError(f"{case.clip_id}: paired evaluation requires a separate event reference")
-        oracle = load_ball_track(case.track)
-        if oracle.clip_id != case.clip_id:
-            raise ValueError("oracle track and manifest clip IDs disagree")
-        allowed = ("ground_truth",) if args.domain == "real_video" else ("ground_truth", "synthetic")
-        if oracle.source not in allowed:
-            raise ValueError("oracle source is inconsistent with declared media domain")
-        start, record = _origin(metadata, case.clip_id, args.oracle_start_frame)
-        if "n_frames" in record and record["n_frames"] != len(oracle.df):
-            raise ValueError("original-frame metadata length differs from oracle trajectory")
-        if "original_end_frame" in record and record["original_end_frame"] != start + len(oracle.df) - 1:
-            raise ValueError("original-frame metadata end differs from oracle trajectory")
-        original_clip = record.get("original_clip")
-        if original_clip is None:
-            prefix = case.group_id + "_"
-            if not case.clip_id.startswith(prefix):
-                raise ValueError("capture requires canonical group_clip ID or original_clip metadata")
-            parts = (case.group_id, case.clip_id[len(prefix):])
-        else:
-            relative = Path(original_clip)
-            if relative.is_absolute() or len(relative.parts) != 2 or ".." in relative.parts:
-                raise ValueError("original_clip must be a safe game/clip relative path")
-            parts = relative.parts
-        if parts[0] != case.group_id or not all(part and part not in (".", "..") for part in parts):
-            raise ValueError("source media group differs from the selected oracle group")
-        frames_dir = args.frames_root.joinpath(*parts)
-        court_path = args.court_results / f"{case.clip_id}.json" if args.court_results is not None else None
-        artifact = track_frame_directory(
-            frames_dir, args.output / "tracker" / case.clip_id,
-            clip_id=case.clip_id, fps=oracle.fps, domain=args.domain,
-            expected_image_size=tuple(args.image_size), config_path=args.level2_config,
-            court_path=court_path, media_start_frame=args.media_start_frame)
-        declaration = PairCase(
-            case.clip_id, artifact.track_path.resolve(), case.track, case.reference,
-            case.group_id, case.split, args.domain, artifact.media_start_frame, start,
-            artifact.image_size, frames_dir=artifact.frames_dir,
-            media_start_frame=artifact.media_start_frame, provenance=artifact.provenance_path.resolve())
-        # Validate complete coverage/time without opening event labels or fabricating an intersection.
-        align_pair(declaration, load_ball_track(artifact.track_path), oracle)
-        paired.append(declaration)
-        print(f"Captured {case.clip_id}: {artifact.n_frames} decoded frames; "
-              f"domain={args.domain}; original_start={artifact.media_start_frame}; "
-              f"court_prior={'explicit' if court_path is not None else 'off'}")
-    manifest = save_pair_manifest(paired, args.output / "pairs.json")
-    print(f"Paired manifest: {manifest.resolve()}")
+    with output_directory(args.output) as output:
+        cases = _select(load_manifest(args.oracle_manifest), args.split, args.clip_id, args.limit)
+        metadata_path = args.oracle_manifest.parent / "metadata.json"
+        metadata = json.loads(metadata_path.read_text()) if metadata_path.exists() else {}
+        paired = []
+        for case in cases:
+            if case.reference is None:
+                raise ValueError(f"{case.clip_id}: paired evaluation requires a separate event reference")
+            oracle = load_ball_track(case.track)
+            if oracle.clip_id != case.clip_id:
+                raise ValueError("oracle track and manifest clip IDs disagree")
+            allowed = ("ground_truth",) if args.domain == "real_video" else ("ground_truth", "synthetic")
+            if oracle.source not in allowed:
+                raise ValueError("oracle source is inconsistent with declared media domain")
+            start, record = _origin(metadata, case.clip_id, args.oracle_start_frame)
+            if "n_frames" in record and record["n_frames"] != len(oracle.df):
+                raise ValueError("original-frame metadata length differs from oracle trajectory")
+            if "original_end_frame" in record and record["original_end_frame"] != start + len(oracle.df) - 1:
+                raise ValueError("original-frame metadata end differs from oracle trajectory")
+            original_clip = record.get("original_clip")
+            if original_clip is None:
+                prefix = case.group_id + "_"
+                if not case.clip_id.startswith(prefix):
+                    raise ValueError("capture requires canonical group_clip ID or original_clip metadata")
+                parts = (case.group_id, case.clip_id[len(prefix):])
+            else:
+                relative = Path(original_clip)
+                if relative.is_absolute() or len(relative.parts) != 2 or ".." in relative.parts:
+                    raise ValueError("original_clip must be a safe game/clip relative path")
+                parts = relative.parts
+            if parts[0] != case.group_id or not all(part and part not in (".", "..") for part in parts):
+                raise ValueError("source media group differs from the selected oracle group")
+            frames_dir = args.frames_root.joinpath(*parts)
+            court_path = args.court_results / f"{case.clip_id}.json" if args.court_results is not None else None
+            artifact = track_frame_directory(
+                frames_dir, output / "tracker" / case.clip_id,
+                clip_id=case.clip_id, fps=oracle.fps, domain=args.domain,
+                expected_image_size=tuple(args.image_size), config_path=args.level2_config,
+                court_path=court_path, media_start_frame=args.media_start_frame)
+            declaration = PairCase(
+                case.clip_id, artifact.track_path.resolve(), case.track, case.reference,
+                case.group_id, case.split, args.domain, artifact.media_start_frame, start,
+                artifact.image_size, frames_dir=artifact.frames_dir,
+                media_start_frame=artifact.media_start_frame, provenance=artifact.provenance_path.resolve())
+            # Validate complete coverage/time without opening event labels or fabricating an intersection.
+            align_pair(declaration, load_ball_track(artifact.track_path), oracle)
+            paired.append(declaration)
+            print(f"Captured {case.clip_id}: {artifact.n_frames} decoded frames; "
+                  f"domain={args.domain}; original_start={artifact.media_start_frame}; "
+                  f"court_prior={'explicit' if court_path is not None else 'off'}")
+        save_pair_manifest(paired, output / "pairs.json")
+    print(f"Paired manifest: {(args.output / 'pairs.json').resolve()}")
     return 0
 
 
@@ -193,67 +195,70 @@ def _write_report(output: Path, comparison: dict, cases: list[dict]) -> None:
 
 def _evaluate(args) -> int:
     _fresh(args.output)
-    cases = _select(load_pair_manifest(args.pairs), args.split, args.clip_id, args.limit)
-    settings = load_config(args.config)
-    digest, revision = config_hash(asdict(settings)), git_commit()
-    by_condition = {key: [] for key in CONDITIONS}
-    references, case_reports = [], []
-    for case in cases:
-        tracker, oracle = load_ball_track(case.tracker), load_ball_track(case.oracle)
-        producer = _provenance(case, tracker)
-        pair = align_pair(case, tracker, oracle, args.timestamp_tolerance_sec)
-        predicted = {}
-        for prefix, track in (("reference", pair.oracle), ("tracker", pair.tracker)):
-            predicted[f"{prefix}_baseline"] = detect_bounces(track, settings.baseline)
-            predicted[f"{prefix}_piecewise"] = detect_bounces_piecewise(track, settings.fit)
-        for result in predicted.values():
-            result.config_hash, result.git_commit = digest, revision
-        # Event answers are opened only after all four predictions are complete.
-        reference = BounceReference.load(case.reference)
-        diagnostics = diagnose_pair(
-            pair, reference, predicted, window_frames=settings.fit.window_radius,
-            position_tolerance_px=args.position_tolerance_px,
-            event_tolerance_frames=settings.tolerance_frames)
-        for name, result in predicted.items():
-            by_condition[name].append(result)
-            result.save(args.output / "predictions" / name / f"{case.clip_id}.json")
-        _json(args.output / "alignment" / f"{case.clip_id}.json", pair.alignment)
-        _json(args.output / "diagnostics" / f"{case.clip_id}.json", diagnostics)
-        video = None
-        if args.overlay:
-            video = write_pair_overlay(pair, reference, predicted, args.output / "videos" / f"{case.clip_id}.mp4")
-        references.append(reference)
-        row = {"clip_id": case.clip_id, "group_id": case.group_id, "split": case.split,
-               "domain": case.domain, "alignment": pair.alignment, "diagnostics": diagnostics,
-               "producer": producer, "overlay": str(video) if video is not None else None}
-        case_reports.append(row)
-        quality = diagnostics["tracking_quality"]
-        print(f"{case.clip_id}: domain={case.domain}; original_frames="
-              f"{pair.alignment['original_start_frame']}..{pair.alignment['original_end_frame']}; "
-              f"raw_coverage={_number(quality['raw_coverage'])}; "
-              f"position_recall={_number(quality['correct_position_recall'])}")
-    comparison = {
-        "four_conditions": compare_methods(by_condition, references, settings.tolerance_frames),
-        "tracking_effect": {
-            method: compare_methods({key: by_condition[key] for key in (f"reference_{method}", f"tracker_{method}")},
-                                    references, settings.tolerance_frames)
-            for method in ("baseline", "piecewise")
-        },
-        "method_effect": {
-            source: compare_methods({key: by_condition[key] for key in (f"{source}_baseline", f"{source}_piecewise")},
-                                    references, settings.tolerance_frames)
-            for source in ("reference", "tracker")
-        },
-        "interpretation": "Paired input changes expose tracking-chain sensitivity, not a unique causal loss decomposition.",
-    }
-    _json(args.output / "comparison.json", comparison)
-    _json(args.output / "experiment.json", {
-        "settings": asdict(settings), "config_hash": digest, "git_commit": revision,
-        "timestamp_tolerance_sec": args.timestamp_tolerance_sec,
-        "position_tolerance_px": args.position_tolerance_px,
-        "cases": [{key: value for key, value in row.items() if key != "diagnostics"} for row in case_reports],
-    })
-    _write_report(args.output, comparison, case_reports)
+    with output_directory(args.output) as output:
+        cases = _select(load_pair_manifest(args.pairs), args.split, args.clip_id, args.limit)
+        settings = load_config(args.config)
+        digest, revision = config_hash(asdict(settings)), git_commit()
+        by_condition = {key: [] for key in CONDITIONS}
+        references, case_reports = [], []
+        for case in cases:
+            tracker, oracle = load_ball_track(case.tracker), load_ball_track(case.oracle)
+            producer = _provenance(case, tracker)
+            pair = align_pair(case, tracker, oracle, args.timestamp_tolerance_sec)
+            predicted = {}
+            for prefix, track in (("reference", pair.oracle), ("tracker", pair.tracker)):
+                predicted[f"{prefix}_baseline"] = detect_bounces(track, settings.baseline)
+                predicted[f"{prefix}_piecewise"] = detect_bounces_piecewise(track, settings.fit)
+            for result in predicted.values():
+                result.config_hash, result.git_commit = digest, revision
+            # Event answers are opened only after all four predictions are complete.
+            reference = BounceReference.load(case.reference)
+            diagnostics = diagnose_pair(
+                pair, reference, predicted, window_frames=settings.fit.window_radius,
+                position_tolerance_px=args.position_tolerance_px,
+                event_tolerance_frames=settings.tolerance_frames)
+            for name, result in predicted.items():
+                by_condition[name].append(result)
+                result.save(output / "predictions" / name / f"{case.clip_id}.json")
+            _json(output / "alignment" / f"{case.clip_id}.json", pair.alignment)
+            _json(output / "diagnostics" / f"{case.clip_id}.json", diagnostics)
+            video = None
+            if args.overlay:
+                staged_video = write_pair_overlay(
+                    pair, reference, predicted, output / "videos" / f"{case.clip_id}.mp4")
+                video = args.output.resolve() / staged_video.relative_to(output)
+            references.append(reference)
+            row = {"clip_id": case.clip_id, "group_id": case.group_id, "split": case.split,
+                   "domain": case.domain, "alignment": pair.alignment, "diagnostics": diagnostics,
+                   "producer": producer, "overlay": str(video) if video is not None else None}
+            case_reports.append(row)
+            quality = diagnostics["tracking_quality"]
+            print(f"{case.clip_id}: domain={case.domain}; original_frames="
+                  f"{pair.alignment['original_start_frame']}..{pair.alignment['original_end_frame']}; "
+                  f"raw_coverage={_number(quality['raw_coverage'])}; "
+                  f"position_recall={_number(quality['correct_position_recall'])}")
+        comparison = {
+            "four_conditions": compare_methods(by_condition, references, settings.tolerance_frames),
+            "tracking_effect": {
+                method: compare_methods({key: by_condition[key] for key in (f"reference_{method}", f"tracker_{method}")},
+                                        references, settings.tolerance_frames)
+                for method in ("baseline", "piecewise")
+            },
+            "method_effect": {
+                source: compare_methods({key: by_condition[key] for key in (f"{source}_baseline", f"{source}_piecewise")},
+                                        references, settings.tolerance_frames)
+                for source in ("reference", "tracker")
+            },
+            "interpretation": "Paired input changes expose tracking-chain sensitivity, not a unique causal loss decomposition.",
+        }
+        _json(output / "comparison.json", comparison)
+        _json(output / "experiment.json", {
+            "settings": asdict(settings), "config_hash": digest, "git_commit": revision,
+            "timestamp_tolerance_sec": args.timestamp_tolerance_sec,
+            "position_tolerance_px": args.position_tolerance_px,
+            "cases": [{key: value for key, value in row.items() if key != "diagnostics"} for row in case_reports],
+        })
+        _write_report(output, comparison, case_reports)
     for condition, summary in comparison["four_conditions"]["methods"].items():
         print(f"{condition}: TP={summary['tp']} FP={summary['fp']} FN={summary['fn']} "
               f"F1={_number(summary['f1'])} coverage={_number(summary['prediction_coverage'])}")

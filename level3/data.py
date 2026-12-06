@@ -15,6 +15,7 @@ from level2.dataset import STATUS_BOUNCE, clip_id_for, clips_for_game_names, lis
 from level2.io_schema import BallTrack, track_from_labels
 
 from .io_schema import BounceReference, ReferenceEvent, SCHEMA_VERSION
+from .output import output_directory
 
 
 @dataclass(frozen=True)
@@ -101,24 +102,22 @@ def _fresh_output(output: Path) -> Path:
 def _write_prepared(output: Path, prepared: list[tuple[BallTrack, BounceReference]],
                     metadata: dict | None = None) -> Path:
     output = _fresh_output(output)
-    output.mkdir(parents=True, exist_ok=True)
-    rows = []
-    # Exclusive creation also protects against another preparation claiming the directory.
-    manifest = output / "manifest.json"
-    with manifest.open("x", encoding="utf-8") as handle:
-        for track, reference in prepared:
-            track_path = Path("tracks") / f"{track.clip_id}.csv"
-            reference_path = Path("references") / f"{track.clip_id}.json"
-            track.save(output / track_path)
-            reference.save(output / reference_path)
-            rows.append({"clip_id": track.clip_id, "track": track_path.as_posix(),
-                         "reference": reference_path.as_posix(), "group_id": reference.group_id,
-                         "split": reference.split})
-        json.dump({"schema_version": SCHEMA_VERSION, "cases": rows}, handle, indent=2, allow_nan=False)
-        handle.write("\n")
-    if metadata is not None:
-        (output / "metadata.json").write_text(json.dumps(metadata, indent=2, allow_nan=False) + "\n", encoding="utf-8")
-    return manifest
+    with output_directory(output) as staging:
+        rows = []
+        with (staging / "manifest.json").open("x", encoding="utf-8") as handle:
+            for track, reference in prepared:
+                track_path = Path("tracks") / f"{track.clip_id}.csv"
+                reference_path = Path("references") / f"{track.clip_id}.json"
+                track.save(staging / track_path)
+                reference.save(staging / reference_path)
+                rows.append({"clip_id": track.clip_id, "track": track_path.as_posix(),
+                             "reference": reference_path.as_posix(), "group_id": reference.group_id,
+                             "split": reference.split})
+            json.dump({"schema_version": SCHEMA_VERSION, "cases": rows}, handle, indent=2, allow_nan=False)
+            handle.write("\n")
+        if metadata is not None:
+            (staging / "metadata.json").write_text(json.dumps(metadata, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    return output / "manifest.json"
 
 
 def prepare_demo(output: Path) -> Path:

@@ -46,8 +46,12 @@ python -m level3.run --manifest outputs/level3/demo-data/manifest.json \
   --split eval --evaluate --output outputs/level3/demo-eval
 ```
 
-Both preparation and prediction require a fresh or empty output directory. They will
-not replace existing results. Choose another output directory for a repeat run.
+Preparation, prediction, tracking capture and paired evaluation require a fresh or empty
+output directory. A competing writer to the same destination is rejected rather than
+replacing or mixing results. Results appear at the destination only after the entire run
+finishes successfully; ordinary failures discard unpublished work and preserve existing
+contents. After an abrupt process termination, choose a fresh directory rather than
+overriding a remaining reservation. Different output directories can run independently.
 Generated data/results stay under the already ignored `outputs/` directory.
 
 ## Public TrackNet annotations

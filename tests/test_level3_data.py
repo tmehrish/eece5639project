@@ -259,3 +259,29 @@ def test_preparation_refuses_existing_outputs(tmp_path):
     assert (output / "manifest.json").read_bytes() == manifest_before
 
 
+
+
+@pytest.mark.parametrize("existing_empty", [False, True])
+def test_failed_preparation_publishes_nothing_and_can_retry(tmp_path, monkeypatch, existing_empty):
+    root, splits = _tracknet_fixture(tmp_path)
+    output = tmp_path / "outputs"
+    if existing_empty:
+        output.mkdir()
+    original_save = BallTrack.save
+
+    def save_then_fail(track, path):
+        original_save(track, path)
+        raise OSError("track write failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(BallTrack, "save", save_then_fail)
+        with pytest.raises(OSError, match="track write failed"):
+            prepare_tracknet(root, output, "dev", fps=25, splits_path=splits)
+    assert output.is_dir() == existing_empty
+    if existing_empty:
+        assert not list(output.iterdir())
+    manifest = prepare_tracknet(root, output, "dev", fps=25, splits_path=splits)
+    case, = load_manifest(manifest)
+    track = BallTrack.load(case.track)
+    assert track.df.loc[1:, "x_raw"].tolist() == [11, 47]
+    assert [event.frame for event in BounceReference.load(case.reference).events] == [0, 2]
