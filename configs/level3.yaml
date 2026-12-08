@@ -1,0 +1,26 @@
+# Image-space event models. Freeze parameters before evaluating held-out cases.
+baseline:
+  window: 4
+  max_gap_frames: 2
+  min_speed_px_s: 15.0
+  min_turn_deg: 25.0
+  min_velocity_change_px_s: 40.0
+  noise_multiplier: 4.0
+  min_event_spacing_frames: 5
+  min_detected_fraction: 0.6
+fit:
+  window_radius: 8
+  candidate_stride: 4
+  min_support: 5
+  max_gap_frames: 2
+  sigma_px: 1.0
+  penalty_per_parameter: 3.0
+  min_penalized_gain: 8.0
+  min_velocity_change_px_s: 20.0
+  min_event_spacing_frames: 6
+  min_detected_fraction: 0.6
+  max_stability_frames: 0.75
+  max_nfev: 60
+  max_outlier_fraction: 0.25
+evaluation:
+  tolerance_frames: 2.0
