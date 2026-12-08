@@ -29,6 +29,17 @@ class GroundProjection:
 
 
 @dataclass(frozen=True)
+class CourtRegionProjection:
+    status: str
+    reason: str | None
+    image_region_px: tuple[float, float, float, float]
+    court_bounds_m: tuple[float, float, float, float] | None
+    geometry_sigma_bound_cm: float | None
+    geometry_band_cm: float | None
+    court_source: str | None
+
+
+@dataclass(frozen=True)
 class CourtContext:
     clip_id: str
     image_size: tuple[int, int] | None = None
@@ -74,6 +85,84 @@ class CourtContext:
             return unknown("geometry uncertainty is not finite and nonnegative")
         return GroundProjection("projected", None, pixel, (float(xy[0]), float(xy[1])),
                                 sigma, band, self.source)
+
+    def project_region(self, image_region_px, *, k_sigma=2.0) -> CourtRegionProjection:
+        """Conservatively bound a closed image rectangle and geometry-only error.
+
+        The total-position sigma bounds every directional sigma over all grid
+        cells touching the court bbox. This is not calibrated joint/95% coverage
+        or total-contact uncertainty; k_sigma only scales this geometry bound.
+        """
+        region = _region(image_region_px)
+        k_sigma = _nonnegative_scalar(k_sigma, "k_sigma")
+        if k_sigma == 0:
+            raise ValueError("k_sigma must be positive")
+
+        def unknown(reason: str) -> CourtRegionProjection:
+            return CourtRegionProjection("unknown", reason, region, None, None, None, self.source)
+
+        if not self.ready:
+            return unknown(self.reason or "calibration unavailable")
+        umap = getattr(self._result, "unc_map", None)
+        if umap is None or self.image_size is None:
+            return unknown("calibration image bounds or uncertainty map unavailable")
+        umin, vmin, umax, vmax = region
+        width, height = self.image_size
+        if not (0 <= umin <= umax <= width - 1 and 0 <= vmin <= vmax <= height - 1):
+            return unknown("region is outside image pixel bounds")
+        corners = np.array(((umin, vmin), (umax, vmin), (umax, vmax), (umin, vmax)))
+        h = self._result.H_img2court
+        with np.errstate(over="ignore", invalid="ignore"):
+            denominators = corners @ h[2, :2] + h[2, 2]
+            magnitudes = corners @ np.abs(h[2, :2]) + abs(h[2, 2])
+        if (not np.isfinite(denominators).all() or not np.isfinite(magnitudes).all()
+                or np.any(np.abs(denominators) <= 1e-12 * magnitudes)):
+            return unknown("region is on or too near the homography horizon")
+        if np.any(denominators > 0) and np.any(denominators < 0):
+            return unknown("region crosses the homography horizon")
+        with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+            xy = image_to_court(corners, h)
+        if not np.isfinite(xy).all():
+            return unknown("projection is not finite")
+        xmin, ymin = xy.min(axis=0)
+        xmax, ymax = xy.max(axis=0)
+        if not (umap.xs[0] <= xmin <= xmax <= umap.xs[-1]
+                and umap.ys[0] <= ymin <= ymax <= umap.ys[-1]):
+            return unknown("projected region is outside uncertainty grid coverage; no clamping")
+
+        # Include both neighboring cells at exact grid lines (closed extrema).
+        # The selected arrays remain views of the already-loaded Level1 map.
+        xstart = max(0, int(np.searchsorted(umap.xs, xmin, side="left")) - 1)
+        xstop = min(umap.xs.size, int(np.searchsorted(umap.xs, xmax, side="right")) + 1)
+        ystart = max(0, int(np.searchsorted(umap.ys, ymin, side="left")) - 1)
+        ystop = min(umap.ys.size, int(np.searchsorted(umap.ys, ymax, side="right")) + 1)
+        total = umap.total_cm[ystart:ystop, xstart:xstop]
+        perp = umap.perp_cm[ystart:ystop, xstart:xstop]
+        if np.any((total < perp) & ~np.isclose(total, perp, rtol=1e-12, atol=1e-12)):
+            return unknown("total geometry uncertainty is smaller than perpendicular uncertainty")
+        sigma = float(np.max(total))
+        band = k_sigma * sigma
+        if not math.isfinite(sigma) or sigma < 0 or not math.isfinite(band):
+            return unknown("geometry uncertainty is not finite and nonnegative")
+        return CourtRegionProjection(
+            "projected", None, region, (float(xmin), float(xmax), float(ymin), float(ymax)),
+            sigma, band, self.source,
+        )
+
+
+def _region(value) -> tuple[float, float, float, float]:
+    message = "image_region_px must contain four finite numbers ordered (umin, vmin, umax, vmax)"
+    if not isinstance(value, (list, tuple, np.ndarray)):
+        raise ValueError(message)
+    array = np.asarray(value)
+    if (array.shape != (4,) or array.dtype.kind not in "iuf" or not np.isfinite(array).all()
+            or any(isinstance(item, (bool, np.bool_)) for item in value)):
+        raise ValueError(message)
+    region = tuple(float(item) for item in array)
+    if (not all(math.isfinite(item) for item in region)
+            or region[0] > region[2] or region[1] > region[3]):
+        raise ValueError(message)
+    return region
 
 
 def _point(value, name: str) -> tuple[float, float]:

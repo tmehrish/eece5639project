@@ -1,10 +1,10 @@
-# Level 3: event fitting, paired evaluation and conditional court placement (Shihua)
+# Level 3: event fitting, conditional placement and uncertainty-aware line decisions
 
-This module provides trajectory/reference preparation, a velocity-change baseline,
-robust continuous piecewise fitting, paired actual-tracker evaluation, and conditional
-court projection using measured ball size. It reuses Level 1/2 without changing their
-algorithms. It does **not** certify physical ground contact, combined position
-uncertainty, or final in/out decisions.
+This module provides trajectory/reference preparation, event fitting, paired tracker
+evaluation, conditional court projection and conservative singles line decisions.
+It reuses Level 1/2 without changing their algorithms. Definitive decisions require
+confirmed contact and a declared complete error envelope; otherwise the system abstains.
+Outputs are not certified physical-contact, total-error coverage or officiating claims.
 
 Run commands from the repository root on `shihua/level3-bounce` in the personal fork.
 
@@ -526,14 +526,90 @@ retained in the report. Do not generate the reference image pixels by projecting
 same H being checked. For visible painted-line centers, use the model's centerline
 coordinates, not the outer-edge coordinates used for rule boundaries.
 
-The fresh output directory contains `placements.json` and, when references are supplied,
-`ground-check.json`. Each original event keeps its frame/time/index and becomes
-`projected_candidate` or `unknown`. Counts retain unprojectable events. Reports separate
-contact evidence from plane projection and identify calibration/measurement provenance.
+The fresh output directory contains `placements.json`, `line-calls.json` and, when
+references are supplied, `ground-check.json`. Each original placement candidate keeps
+its frame/time/index and remains `projected_candidate` or `unknown`. Missing contact
+reviews make line decisions unknown; an estimated bottom alone is not verified contact.
 Ground-reference errors are reported in centimeters, not presented as a physical
-centimeter-accuracy certificate. No output makes an in/out call.
+centimeter-accuracy certificate.
 
 ```bash
 python -m pytest -q tests/test_level3_court.py tests/test_level3_contact.py \
   tests/test_level3_placement.py
+```
+
+
+## Conditional line decisions and abstention
+
+The placement CLI also writes `line-calls.json`. `--contact-reviews FILE` supplies
+independent contact/error evidence, and `--k-sigma FLOAT` sets the positive geometric
+band multiplier (default 2). Without that evidence, the program does not guess a call.
+
+```bash
+python -m level3.placement \
+  --events /path/to/events.json --court-result /path/to/level1/result.json \
+  --measurements /path/to/ball-boxes.json \
+  --contact-reviews /path/to/contact-reviews.json \
+  --output outputs/level3/reviewed-placement
+```
+
+### Contact/error evidence
+
+Reviews use schema 1.0 with `clip_id`, `placement_fingerprint`, `source`, `domain`,
+`contact_model: "point_contact"` and a `reviews` list. Sources are `manual_review`
+or `synthetic_ground_truth`; domains are `real_video` or `synthetic_render`.
+Synthetic truth cannot claim real-video origin. Each review contains:
+
+- `event_index`: the original candidate index, not a filtered/reordered index.
+- `ground_contact`: `confirmed`, `uncertain` or `rejected`.
+- `contact_region_px`: `[umin, vmin, umax, vmax]`, the closed image-pixel envelope of
+  possible contact locations; a known exact point may have zero extent.
+- `covered_errors`: the explicitly bounded components: `tracking`, `ball_bottom`,
+  `bounce_time` and `model_bias`. The last includes contact approximation and systematic
+  projection effects not modeled by keypoint-noise Monte Carlo.
+- `basis`: a nonempty description/reference supporting confirmation and the bounds.
+
+Do not mark all components covered merely to obtain a call. Missing regions/components,
+unconfirmed or rejected contacts, and an estimated bottom outside its reviewed region
+produce `unknown`. This interface does not infer total error from fit residuals or
+pretend that a manual declaration proves a physical accuracy guarantee.
+
+Reviews are bound to the complete placement candidate payload, including timing,
+pixel estimates and calibration provenance. First run without reviews; read the
+`placement_fingerprint` from its `line-calls.json`. Use that fingerprint only for
+those reviewed candidates, then rerun the same inputs with reviews and a fresh output
+directory. Moving/changing input provenance may require a new review fingerprint.
+Stale/wrong identities or malformed reviews fail atomically rather than reusing evidence.
+The placement payload itself is independent of reviews, avoiding circular fingerprints.
+
+### Geometry and decision rule
+
+The whole reviewed pixel rectangle is projected through the validated H. Regions
+crossing the homography horizon or extending outside the image/uncertainty grid are
+unknown; they are never clamped. Its court-space bounding box is conservatively expanded
+by the geometric band. The original nearest-boundary perpendicular sigma is not reused
+as if it bounded every boundary: the region uses the existing map's total geometric
+sigma, `sqrt(trace(covariance))`, with a maximum over grid nodes covering intersected
+interpolation cells. This bounds directional geometric sigma but is **not** total contact
+uncertainty, a calibrated joint 95% interval, or evidence that model bias is negligible.
+Non-geometry error is represented by the reviewed envelope, not an unsupported RSS sum.
+
+| Event status | Meaning |
+| --- | --- |
+| `in` | The complete expanded region lies inside/on every singles outer boundary. |
+| `out` | The complete expanded region lies beyond at least one outer boundary. |
+| `too_close_to_call` | A supported region overlaps inside and outside. |
+| `unknown` | Contact, error bounds, candidate projection or calibration is unreliable/missing. |
+
+The rule uses native ITF **outer edges**, not painted-line centers or a ball-radius
+widening. A zero-error point exactly on an outer boundary/corner is in; nonzero
+uncertainty crossing it is refused. Rectangular overapproximation can conservatively
+refuse additional corner cases. These are conditional point-contact decisions for
+singles ground-stroke boundaries, not service-box rules or certified contact-patch calls.
+Every candidate remains in the output and counts include abstentions. Empty upstream
+`unknown / track_discontinuity` remains unknown, distinct from `no_candidates`.
+
+```bash
+python -m pytest -q tests/test_level3_line_call.py tests/test_level3_region.py \
+  tests/test_level3_call_schema.py tests/test_level3_placement.py
 ```

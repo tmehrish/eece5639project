@@ -7,8 +7,10 @@ from dataclasses import asdict
 from pathlib import Path
 
 from .contact import BallMeasurements, estimate_contact_pixel
+from .call_schema import ContactReviews
 from .court import CourtContext, check_ground_points, load_court_context
 from .io_schema import BounceResult, _finite, _integer, _load, _save
+from .line_call import call_events
 from .output import output_directory
 
 
@@ -127,6 +129,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--manual-court-result", type=Path, help="separately paired manual Level1 result and uncertainty")
     parser.add_argument("--reject-auto-reason", help="explicit calibration rejection, e.g. a known incorrect automatic fit")
     parser.add_argument("--ground-references", type=Path, help="independently marked ground pixels and court coordinates")
+    parser.add_argument("--contact-reviews", type=Path, help="contact confirmations and bounded non-geometry error regions")
+    parser.add_argument("--k-sigma", type=float, default=2.0, help="geometry-only sigma multiplier, not total-error coverage")
     parser.add_argument("--output", type=Path, required=True, help="fresh or empty destination")
     args = parser.parse_args(argv)
     prediction = BounceResult.load(args.events)
@@ -137,6 +141,12 @@ def main(argv: list[str] | None = None) -> int:
             measurements = BallMeasurements.load(args.measurements)
         except FileNotFoundError:
             measurement_error = "missing_measurement_file"
+    reviews, review_error = None, None
+    if args.contact_reviews is not None:
+        try:
+            reviews = ContactReviews.load(args.contact_reviews)
+        except FileNotFoundError:
+            review_error = "missing_contact_review_file"
     ground_size, points, ground_metadata = None, None, None
     if args.ground_references is not None:
         ground_size, points, ground_metadata = _ground_references(args.ground_references, prediction.clip_id)
@@ -155,6 +165,12 @@ def main(argv: list[str] | None = None) -> int:
             "ground_references": _input_record(args.ground_references)}
         result["measurement_input_error"] = measurement_error
         _save(staging / "placements.json", result)
+        calls = call_events(result, court, reviews, k_sigma=args.k_sigma)
+        placement_record = _input_record(staging / "placements.json")
+        placement_record["path"] = str((args.output / "placements.json").resolve())
+        calls["input_files"] = {"placements": placement_record, "contact_reviews": _input_record(args.contact_reviews)}
+        calls["review_input_error"] = review_error
+        _save(staging / "line-calls.json", calls)
         if points is not None:
             check = check_ground_points(court, points)
             check["reference_metadata"] = ground_metadata
@@ -163,6 +179,9 @@ def main(argv: list[str] | None = None) -> int:
     print(f"{prediction.clip_id}: {result['status']}; projected={result['n_projected']}/{result['n_candidates']}; "
           f"event_status={prediction.status}" + (f"; reason={result['reason']}" if result['reason'] else ""))
     print(f"Placements: {(args.output / 'placements.json').resolve()}")
+    counts = calls["counts"]
+    print(f"Line calls: {(args.output / 'line-calls.json').resolve()} "
+          f"(in={counts['in']}, out={counts['out']}, too_close_to_call={counts['too_close_to_call']}, unknown={counts['unknown']})")
     if points is not None:
         print(f"Ground-reference check: {(args.output / 'ground-check.json').resolve()}")
     return 0
