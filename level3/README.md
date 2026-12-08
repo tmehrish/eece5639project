@@ -6,7 +6,8 @@ It reuses Level 1/2 without changing their algorithms. Definitive decisions requ
 confirmed contact and a declared complete error envelope; otherwise the system abstains.
 Outputs are not certified physical-contact, total-error coverage or officiating claims.
 
-Run commands from the repository root on `shihua/level3-bounce` in the personal fork.
+Run commands from the repository root on the group repository's `main` branch.
+Start with the [root README quickstart](../README.md) for installation and a no-download demo.
 
 ## Environment
 
